@@ -1,10 +1,12 @@
 global {
   lan_interface: virbr0
   wan_interface: auto
+  dial_mode: domain++
   log_level: info
   allow_insecure: false
   auto_config_kernel_parameter: true
   check_interval: 30s
+  check_tolerance: 50ms
 }
 
 {% if dae_nodes is defined and dae_nodes | length > 0 %}
@@ -23,20 +25,12 @@ dns {
   }
   routing {
     request {
-      qname(keyword: alipay.com) -> alidns
-      qname(keyword: taobao.com) -> alidns
-      qname(keyword: tmall.com) -> alidns
-      qname(keyword: alicdn.com) -> alidns
-      qname(keyword: tbcache.com) -> alidns
-      qname(keyword: golang.org) -> alidns
-      qname(keyword: docker.io) -> alidns
-      qname(keyword: docker.com) -> alidns
       qname(geosite:cn) -> alidns
-      qname(geosite:google) -> googledns
       fallback: googledns
     }
     response {
       upstream(googledns) -> accept
+      ip(geoip:private) && !qname(geosite:cn) -> googledns
       fallback: accept
     }
   }
@@ -50,44 +44,27 @@ group {
 }
 
 routing {
-  pname(NetworkManager) -> direct
+  pname(NetworkManager, systemd-resolved, dnsmasq, tailscaled) -> must_direct
   pname(sshd) -> direct
-  
-  # l4proto(udp) && dport(443) -> block
+
+  dip(224.0.0.0/3, 'ff00::/8') -> direct
+  dip(100.64.0.0/10) -> direct
+  dip(geoip:private) -> direct
 
   l4proto(udp) && dport(123) -> direct
 
-  dip(224.0.0.0/4, 255.255.255.255) -> direct
-
-  domain(golang.org) -> direct
-  domain(docker.io) -> direct
-  domain(docker.com) -> direct
-
   domain(geosite:tencent) -> direct
-
   pname(wechat) -> direct
-  domain(qq.com) -> direct
-  domain(weixin.com) -> direct
-  domain(qlogo.cn) -> direct
+  domain(qq.com, weixin.com, qlogo.cn) -> direct
 
-  domain(taifungbank.com) -> direct
-  domain(epark-mo.com) -> direct
-  domain(mnetwork.center) -> direct
-  domain(ipinfo.io) -> direct
-  domain(keyword: taobao.com) -> direct
-  domain(keyword: tmall.com) -> direct
-  domain(keyword: alicdn.com) -> direct
-  domain(keyword: tbcache.com) -> direct
-  domain(taobao.com) -> direct
-  domain(tmall.com) -> direct
-  domain(alicdn.com) -> direct
-  domain(tbcache.com) -> direct
-
-  domain(wanmen.ltd) -> direct
+  domain(taifungbank.com, epark-mo.com, mnetwork.center, ipinfo.io, wanmen.ltd) -> direct
 
   domain(geosite:cn) -> direct
   dip(geoip:cn) -> direct
-  dip(geoip:private) -> direct
+
+  # Block QUIC (UDP/443) only for proxied traffic so browsers fall back to
+  # HTTP/2 over TCP instead of UDP-over-TCP inside VLESS Vision REALITY.
+  l4proto(udp) && dport(443) -> block
 
   fallback: proxy
 }
