@@ -306,6 +306,114 @@ class ProvisioningTest(AnsibleFixture):
             f'DISTDIR="{self.base}/distfiles"', (self.base / "make.conf").read_text()
         )
 
+    def _dae_verify_and_template_tasks(self, config_dest):
+        """Return the dae URI assertion task followed by rendering config.dae.j2."""
+        block_tasks = yaml.safe_load((ROLES / "dae/tasks/main.yml").read_text())[0][
+            "block"
+        ]
+        verify_task = next(
+            t
+            for t in block_tasks
+            if t.get("name") == "Verify dae_nodes are decrypted before rendering config"
+        )
+        return [
+            verify_task,
+            {
+                "ansible.builtin.template": {
+                    "src": str(ROLES / "dae/templates/config.dae.j2"),
+                    "dest": str(config_dest),
+                    "mode": "0644",
+                }
+            },
+        ]
+
+    def test_dae_role_rejects_encrypted_nodes_before_rendering(self):
+        config_dest = self.base / "config.dae"
+        tasks = self._dae_verify_and_template_tasks(config_dest)
+
+        output = self.play(
+            tasks,
+            {"dae_nodes": ["ENC[AES256_GCM,data:fake,type:str]"]},
+            success=False,
+        )
+        self.assertIn("non-URI/encrypted SOPS values", output)
+        self.assertFalse(config_dest.exists())
+
+        sample_uri = "vless://test-uuid@192.0.2.1:443?security=reality#test"
+        self.play(tasks, {"dae_nodes": [sample_uri]}, success=True)
+        rendered = config_dest.read_text()
+        self.assertIn(f"'{sample_uri}'", rendered)
+        self.assertNotIn("ENC[", rendered)
+
+    def test_gentoo_secret_loading_overrides_group_vars_without_fact_injection(self):
+        gentoo_play = yaml.safe_load((ROOT / "ansible/gentoo.yml").read_text())[0]
+        pre_tasks = gentoo_play.get("pre_tasks", [])
+        self.assertEqual(len(pre_tasks), 1)
+        load_task = pre_tasks[0]
+        self.assertIn("ansible.builtin.set_fact", load_task)
+        self.assertIn("dae_nodes", load_task["ansible.builtin.set_fact"])
+        self.assertTrue(load_task.get("no_log"))
+        self.assertIn("always", load_task.get("tags", []))
+        self.assertIn(
+            "lookup('community.sops.sops'",
+            str(load_task["ansible.builtin.set_fact"]["dae_nodes"]),
+        )
+
+        mock_bin = self.base / "bin"
+        mock_bin.mkdir(exist_ok=True)
+        sample_uri = "vless://test-uuid@192.0.2.1:443?security=reality#test"
+        mock_sops = mock_bin / "sops"
+        mock_sops.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if '--version' in sys.argv:\n"
+            "    print('sops 3.10.0')\n"
+            "elif 'decrypt' in sys.argv or '--decrypt' in sys.argv:\n"
+            f"    print('dae_nodes:\\n  - \"{sample_uri}\"')\n"
+            "else:\n"
+            "    sys.exit(1)\n"
+        )
+        mock_sops.chmod(0o755)
+        self.env["PATH"] = str(mock_bin) + os.pathsep + self.env["PATH"]
+
+        inv_dir = self.base / "inv"
+        (inv_dir / "group_vars/all").mkdir(parents=True)
+        (inv_dir / "hosts").write_text(
+            f"[gentoo]\nlocalhost ansible_connection=local ansible_python_interpreter={sys.executable}\n"
+        )
+        (inv_dir / "group_vars/all/secrets.sops.yaml").write_text(
+            yaml.safe_dump({"dae_nodes": ["ENC[AES256_GCM,data:fake,type:str]"]})
+        )
+
+        config_dest = self.base / "gentoo-config.dae"
+        play_path = inv_dir / "play.yml"
+        play_path.write_text(
+            yaml.safe_dump(
+                [
+                    {
+                        "name": "Test Gentoo secret loading precedence",
+                        "hosts": "gentoo",
+                        "gather_facts": False,
+                        "vars": {"ansible_become": False},
+                        "pre_tasks": pre_tasks,
+                        "tasks": self._dae_verify_and_template_tasks(config_dest),
+                    }
+                ]
+            )
+        )
+
+        result = subprocess.run(
+            [ANSIBLE, "-i", str(inv_dir / "hosts"), str(play_path)],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rendered = config_dest.read_text()
+        self.assertIn(f"'{sample_uri}'", rendered)
+        self.assertNotIn("ENC[", rendered)
+
 
 class StorageTest(AnsibleFixture):
     def setUp(self):

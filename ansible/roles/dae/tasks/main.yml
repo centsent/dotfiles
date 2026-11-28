@@ -55,6 +55,17 @@
         group: "{{ dae_config_group }}"
         mode: "0755"
 
+    - name: Verify dae_nodes are decrypted before rendering config
+      ansible.builtin.assert:
+        that:
+          - dae_nodes is defined
+          - dae_nodes | length > 0
+          - dae_nodes | reject('match', '^[a-zA-Z][a-zA-Z0-9+.-]*://') | list | length == 0
+        fail_msg: >-
+          dae_nodes is empty or contains non-URI/encrypted SOPS values;
+          ensure SOPS secrets are decrypted before rendering config.dae.
+        quiet: true
+
     - name: Deploy dae configuration
       become: true
       ansible.builtin.template:

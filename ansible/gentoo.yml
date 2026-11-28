@@ -4,8 +4,15 @@
   gather_facts: true
   pre_tasks:
     - name: Load encrypted secrets
-      community.sops.load_vars:
-        file: group_vars/all/secrets.sops.yaml
+      ansible.builtin.set_fact:
+        dae_nodes: >-
+          {{
+            (
+              lookup('community.sops.sops', playbook_dir ~ '/group_vars/all/secrets.sops.yaml')
+              | from_yaml
+            ).dae_nodes
+          }}
+      no_log: true
       tags: [always]
   roles:
     - role: gentoo
