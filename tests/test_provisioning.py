@@ -725,6 +725,73 @@ class ProvisioningTest(AnsibleFixture):
         rendered = config_dest.read_text()
         self.assertIn(f"'{sample_uri}'", rendered)
         self.assertNotIn("ENC[", rendered)
+        for expected in (
+            "tailscaled, tailscale) -> must_direct",
+            "125.31.2.85/32",
+            "fd7a:115c:a1e0::/48",
+            "iwanmen.com",
+            "fluxo.local",
+            "dport(123, 3478, 41641) -> direct",
+        ):
+            self.assertIn(expected, rendered)
+
+    def test_tailscale_role_renders_configs_and_converges(self):
+        etc_dir = self.base / "etc"
+        usr_local_dir = self.base / "usr/local"
+        (etc_dir / "iwd").mkdir(parents=True)
+        (etc_dir / "dhcpcd.conf").write_text("duid\npersistent\n")
+
+        tasks = [{"ansible.builtin.include_role": {"name": "tailscale"}}]
+        variables = {
+            "tailscale_etc_dir": str(etc_dir),
+            "tailscale_usr_local_dir": str(usr_local_dir),
+            "tailscale_apply_live": False,
+        }
+        self.play(tasks, variables)
+
+        modules_conf = (etc_dir / "modules-load.d/90-tailscale-network.conf").read_text()
+        self.assertIn("tcp_bbr", modules_conf)
+        self.assertIn("sch_fq", modules_conf)
+
+        sysctl_conf = (etc_dir / "sysctl.d/90-tailscale-network.conf").read_text()
+        for expected in (
+            "net.ipv4.tcp_congestion_control = bbr",
+            "net.core.default_qdisc = fq",
+            "net.core.rmem_max = 16777216",
+            "net.ipv4.tcp_mtu_probing = 1",
+            "net.ipv4.tcp_slow_start_after_idle = 0",
+        ):
+            self.assertIn(expected, sysctl_conf)
+
+        self.assertIn('PORT="0"', (etc_dir / "default/tailscaled").read_text())
+
+        override_conf = (
+            etc_dir / "systemd/system/tailscaled.service.d/10-network-tuning.conf"
+        ).read_text()
+        self.assertIn("iwd.service", override_conf)
+        self.assertIn("systemd-sysctl.service", override_conf)
+
+        dhcpcd_conf = (etc_dir / "dhcpcd.conf").read_text()
+        self.assertIn("denyinterfaces", dhcpcd_conf)
+        self.assertIn("noipv4ll", dhcpcd_conf)
+
+        iwd_conf = (etc_dir / "iwd/main.conf").read_text()
+        self.assertIn("BandModifier5GHz=2.0", iwd_conf)
+        self.assertIn("PowerSaveDisable=*", iwd_conf)
+
+        mt7921_conf = (etc_dir / "modprobe.d/mt7921e.conf").read_text()
+        self.assertIn("disable_aspm=1", mt7921_conf)
+        self.assertIn("disable_clc=1", mt7921_conf)
+
+        udev_rule = (etc_dir / "udev/rules.d/90-tailscale-nic-tuning.rules").read_text()
+        self.assertIn(f"{usr_local_dir}/libexec/tailscale-nic-tuning", udev_rule)
+
+        helper = usr_local_dir / "libexec/tailscale-nic-tuning"
+        self.assertTrue(helper.is_file())
+        self.assertTrue(os.access(helper, os.X_OK))
+
+        repeat_output = self.play(tasks, variables)
+        self.assertRegex(repeat_output, r"changed=0\b")
 
     def test_gentoo_secret_loading_overrides_group_vars_without_fact_injection(self):
         gentoo_play = yaml.safe_load((ROOT / "ansible/gentoo.yml").read_text())[0]
