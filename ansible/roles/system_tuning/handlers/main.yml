@@ -1,0 +1,32 @@
+---
+- name: Reload sysctl
+  become: true
+  ansible.builtin.command:
+    argv:
+      - sysctl
+      - --system
+  changed_when: true
+  when:
+    - system_tuning_apply_live | bool
+    - not ansible_check_mode
+
+- name: Load zram kernel module
+  become: true
+  community.general.modprobe:
+    name: zram
+    state: present
+  listen: Restart zram swap
+  when:
+    - system_tuning_apply_live | bool
+    - not ansible_check_mode
+
+- name: Restart zram swap
+  become: true
+  ansible.builtin.systemd:
+    name: "dev-{{ system_tuning_zram_device }}.swap"
+    state: restarted
+    daemon_reload: true
+  listen: Restart zram swap
+  when:
+    - system_tuning_apply_live | bool
+    - not ansible_check_mode

@@ -1,0 +1,54 @@
+---
+- name: Pin KVM domain vCPUs to target CPUs
+  become: true
+  ansible.builtin.command:
+    argv:
+      - "{{ (ansible_facts.get('python') or {}).get('executable', ansible_playbook_python | default('python3')) }}"
+      - -c
+      - |
+        import re, subprocess, sys
+        uri, domain, cpuset, check_mode = sys.argv[1:5]
+        state = subprocess.run(
+            ["virsh", "--connect", uri, "domstate", domain],
+            capture_output=True, text=True,
+        )
+        if state.returncode != 0:
+            print("ABSENT")
+            sys.exit(0)
+        if state.stdout.strip() == "running":
+            check_scopes = [["--config"], ["--live"]]
+        else:
+            check_scopes = [["--config"]]
+        mismatches = {}
+        for scope in check_scopes:
+            out = subprocess.check_output(
+                ["virsh", "--connect", uri, "vcpupin", domain, *scope],
+                text=True,
+            )
+            for line in out.splitlines():
+                match = re.match(r"^\s*(\d+)\s+(\S+)\s*$", line)
+                if match and match.group(2) != cpuset:
+                    mismatches.setdefault(match.group(1), []).extend(scope)
+        if not mismatches:
+            print("UNCHANGED")
+            sys.exit(0)
+        if check_mode == "1":
+            print("CHANGED")
+            sys.exit(0)
+        for vcpu, flags in sorted(mismatches.items(), key=lambda kv: int(kv[0])):
+            subprocess.run(
+                ["virsh", "--connect", uri, "vcpupin", domain, vcpu, cpuset, *flags],
+                stdout=subprocess.DEVNULL,
+                check=True,
+            )
+        print("CHANGED")
+      - "{{ system_tuning_libvirt_uri }}"
+      - "{{ item.domain }}"
+      - "{{ item.cpuset }}"
+      - "{{ '1' if ansible_check_mode else '0' }}"
+  loop: "{{ system_tuning_kvm_vcpu_pins }}"
+  loop_control:
+    label: "{{ item.domain }} -> {{ item.cpuset }}"
+  check_mode: false
+  register: system_tuning_vcpu_pin_result
+  changed_when: "system_tuning_vcpu_pin_result.stdout | trim == 'CHANGED'"

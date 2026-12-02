@@ -1,0 +1,82 @@
+---
+- name: Ensure system tuning configuration directories exist
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.builtin.file:
+    path: "{{ system_tuning_etc_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    mode: '0755'
+  loop:
+    - systemd
+    - sysctl.d
+
+- name: Configure zram-generator
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.builtin.template:
+    src: zram-generator.conf.j2
+    dest: "{{ system_tuning_etc_dir }}/systemd/zram-generator.conf"
+    owner: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    mode: '0644'
+  notify: Restart zram swap
+
+- name: Configure sysctl performance tuning
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.builtin.template:
+    src: 99-workstation-tuning.conf.j2
+    dest: "{{ system_tuning_etc_dir }}/sysctl.d/99-workstation-tuning.conf"
+    owner: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    mode: '0644'
+  notify: Reload sysctl
+
+# Keep /tmp active sockets intact during live provisioning by updating fstab only;
+# the tmpfs mount takes effect cleanly on the next boot.
+- name: Configure /tmp as tmpfs in fstab
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.posix.mount:
+    fstab: "{{ system_tuning_etc_dir }}/fstab"
+    path: /tmp
+    src: tmpfs
+    fstype: tmpfs
+    opts: "size={{ system_tuning_tmp_size }},mode=1777,nosuid,nodev,noatime"
+    dump: '0'
+    passno: '0'
+    state: present
+  when: system_tuning_manage_tmp_tmpfs | bool
+
+- name: Apply live service, TRIM, and PipeWire user group tuning
+  become: true
+  when: system_tuning_apply_live | bool
+  block:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Disable conflicting networkd and timesyncd units
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop: "{{ system_tuning_disabled_units }}"
+      when: item in ansible_facts['services']
+
+    - name: Enable chrony and weekly SSD TRIM timer
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: "{{ system_tuning_enabled_units }}"
+
+    - name: Ensure primary user belongs to pipewire realtime group
+      ansible.builtin.user:
+        name: "{{ system_tuning_user }}"
+        groups:
+          - "{{ system_tuning_pipewire_group }}"
+        append: true
+
+- name: Pin KVM guest vCPUs to assigned CCD
+  ansible.builtin.include_tasks: kvm_pinning.yml
+  when:
+    - system_tuning_apply_live | bool
+    - system_tuning_kvm_vcpu_pins | length > 0

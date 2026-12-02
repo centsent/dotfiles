@@ -1,0 +1,6 @@
+# Managed by Ansible (system_tuning role)
+[{{ system_tuning_zram_device }}]
+zram-size = {{ system_tuning_zram_size }}
+compression-algorithm = {{ system_tuning_zram_compression }}
+swap-priority = {{ system_tuning_zram_priority }}
+fs-type = swap

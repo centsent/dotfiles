@@ -1,0 +1,41 @@
+---
+system_tuning_etc_dir: /etc
+system_tuning_apply_live: true
+system_tuning_user: >-
+  {{
+    lookup('env', 'SUDO_USER')
+    | default(ansible_facts['user_id'] | default(lookup('env', 'USER')), true)
+  }}
+
+system_tuning_disabled_units:
+  - systemd-timesyncd.service
+  - systemd-networkd-wait-online.service
+  - systemd-networkd.service
+  - systemd-networkd.socket
+
+system_tuning_enabled_units:
+  - chronyd.service
+  - fstrim.timer
+
+system_tuning_zram_device: zram0
+system_tuning_zram_size: "min(ram / 4, 32768)"
+system_tuning_zram_compression: zstd
+system_tuning_zram_priority: 100
+
+system_tuning_sysctls:
+  vm.swappiness: 100
+  vm.page-cluster: 0
+  vm.watermark_boost_factor: 0
+  vm.watermark_scale_factor: 125
+  vm.dirty_bytes: 268435456
+  vm.dirty_background_bytes: 67108864
+  vm.max_map_count: 1048576
+  kernel.nmi_watchdog: 0
+
+system_tuning_manage_tmp_tmpfs: true
+system_tuning_tmp_size: 16G
+
+system_tuning_pipewire_group: pipewire
+
+system_tuning_libvirt_uri: qemu:///system
+system_tuning_kvm_vcpu_pins: []

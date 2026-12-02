@@ -4,6 +4,8 @@ dependencies:
     tags: grub
   - role: portage
     tags: portage
+  - role: system_tuning
+    tags: system_tuning
   # After portage: the flatpak binary itself comes from sys-apps/flatpak.
   - role: flatpak
     tags: flatpak

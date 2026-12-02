@@ -306,6 +306,387 @@ class ProvisioningTest(AnsibleFixture):
             f'DISTDIR="{self.base}/distfiles"', (self.base / "make.conf").read_text()
         )
 
+    def test_grub_template_preserves_gpu_unlock_parameter(self):
+        grub_dest = self.base / "grub"
+        tasks = [
+            {
+                "ansible.builtin.template": {
+                    "src": str(ROLES / "grub/templates/grub.j2"),
+                    "dest": str(grub_dest),
+                    "mode": "0644",
+                }
+            }
+        ]
+        self.play(tasks)
+        rendered = grub_dest.read_text()
+        self.assertIn("gpu_unlock.targets=0000:2d:00.0", rendered)
+        self.assertIn("amd_iommu=on", rendered)
+        self.assertIn("iommu=pt", rendered)
+        self.assertIn("nvidia_drm.modeset=1", rendered)
+
+    def test_portage_configure_files_cleans_stale_backups_and_converges(self):
+        role = self.base / "roles/portage_cfg"
+        (role / "tasks").mkdir(parents=True)
+        (role / "defaults").mkdir()
+        (role / "handlers").mkdir()
+        shutil.copy(
+            ROLES / "portage/defaults/main.yml", role / "defaults/main.yml"
+        )
+        shutil.copy(
+            ROLES / "portage/tasks/configure_files.yml", role / "tasks/main.yml"
+        )
+        shutil.copytree(ROLES / "portage/templates", role / "templates")
+        sync_marker = self.base / "sync-notified"
+        (role / "handlers/main.yml").write_text(
+            yaml.safe_dump(
+                [
+                    {
+                        "name": "Sync portage tree marker",
+                        "ansible.builtin.copy": {
+                            "content": "synced\n",
+                            "dest": str(sync_marker),
+                            "mode": "0644",
+                        },
+                        "listen": "sync portage tree",
+                    }
+                ]
+            )
+        )
+
+        etc_portage = self.base / "etc/portage"
+        (etc_portage / "package.use").mkdir(parents=True)
+        (etc_portage / "package.accept_keywords").mkdir()
+        (etc_portage / "package.mask").mkdir()
+        (etc_portage / "repos.conf").mkdir()
+        stale_files = [
+            etc_portage / "package.use/sys.dist_0000",
+            etc_portage / "package.use/sys.dist_0000.dist_0000",
+            etc_portage / "package.use/00cpu-flags",
+            etc_portage / "package.mask/ell",
+            etc_portage / "repos.conf/eselect-repo.conf~",
+        ]
+        for path in stale_files:
+            path.write_text("stale\n")
+        preserved = etc_portage / "package.use/samba"
+        preserved.write_text("net-fs/samba -python_single_target_python3_14\n")
+
+        origin_repo = self.base / "gentoo-origin"
+        origin_repo.mkdir()
+        for git_args in (
+            ("init", "-q"),
+            ("config", "user.email", "test@example.com"),
+            ("config", "user.name", "Test"),
+        ):
+            subprocess.check_call(["git", "-C", str(origin_repo), *git_args])
+        (origin_repo / "metadata").mkdir()
+        (origin_repo / "metadata/layout.conf").write_text("masters =\n")
+        subprocess.check_call(["git", "-C", str(origin_repo), "add", "."])
+        subprocess.check_call(
+            ["git", "-C", str(origin_repo), "commit", "-q", "-m", "init"]
+        )
+
+        repo_dir = self.base / "gentoo-repo"
+        repo_dir.mkdir()
+        (repo_dir / "README.rsync").write_text("old rsync tree\n")
+
+        entry = [{"ansible.builtin.include_role": {"name": "portage_cfg"}}]
+        variables = {
+            "portage_etc_dir": str(etc_portage),
+            "portage_distdir": str(self.base / "distfiles"),
+            "portage_manage_tmpdir_tmpfs": False,
+            "portage_main_repo_location": str(repo_dir),
+            "portage_main_repo_sync_uri": f"file://{origin_repo}",
+            "ansible_facts": {"processor_vcpus": 32},
+        }
+
+        self.play(entry, variables)
+        for path in stale_files:
+            self.assertFalse(path.exists(), f"stale file left behind: {path}")
+        self.assertTrue(preserved.exists())
+        self.assertIn("net-fs/samba", preserved.read_text())
+
+        make_conf = (etc_portage / "make.conf").read_text()
+        self.assertIn('MAKEOPTS="-j16 -l24"', make_conf)
+        self.assertIn(
+            'EMERGE_DEFAULT_OPTS="--jobs=4 --load-average=28 --keep-going"', make_conf
+        )
+        self.assertIn('PORTAGE_NICENESS="15"', make_conf)
+        self.assertIn('PORTAGE_IONICE_COMMAND="ionice -c 3 -p \\${PID}"', make_conf)
+        self.assertIn('PORTAGE_COMPRESS="zstd"', make_conf)
+        self.assertIn('USE="pipewire pulseaudio"', make_conf)
+
+        pkg_use_sys = (etc_portage / "package.use/sys").read_text()
+        self.assertIn("bmi1 bmi2", pkg_use_sys)
+        self.assertIn(">=sys-kernel/installkernel-28 grub dracut", pkg_use_sys)
+        self.assertIn("media-video/pipewire sound-server", pkg_use_sys)
+
+        self.assertIn(
+            "x86-64-v3",
+            (etc_portage / "binrepos.conf/gentoobinhost.conf").read_text(),
+        )
+        self.assertIn(
+            "sync-type = git",
+            (etc_portage / "repos.conf/gentoo.conf").read_text(),
+        )
+        self.assertIn(
+            'PORTAGE_TMPDIR="/var/tmp/notmpfs"',
+            (etc_portage / "env/notmpfs.conf").read_text(),
+        )
+        self.assertIn(
+            "www-client/chromium notmpfs.conf",
+            (etc_portage / "package.env/notmpfs").read_text(),
+        )
+        self.assertTrue((repo_dir / ".git").is_dir())
+        self.assertTrue(sync_marker.exists())
+
+        output = self.play(entry, variables)
+        self.assertRegex(output, r"changed=0\b")
+
+    def test_system_tuning_files_fstab_and_kvm_pinning_converge(self):
+        etc_dir = self.base / "etc"
+        etc_dir.mkdir()
+        fstab = etc_dir / "fstab"
+        fstab.write_text(
+            "UUID=1a7a76e6-144d-4062-872f-68ec10d5e240 /tmp ext4 noatime,nosuid,nodev 0 2\n"
+        )
+        tuning_tasks = [{"ansible.builtin.include_role": {"name": "system_tuning"}}]
+        tuning_vars = {
+            "system_tuning_etc_dir": str(etc_dir),
+            "system_tuning_apply_live": False,
+        }
+        self.play(tuning_tasks, tuning_vars)
+
+        zram_conf = (etc_dir / "systemd/zram-generator.conf").read_text()
+        self.assertIn("zram-size = min(ram / 4, 32768)", zram_conf)
+        self.assertIn("compression-algorithm = zstd", zram_conf)
+
+        sysctl_conf = (etc_dir / "sysctl.d/99-workstation-tuning.conf").read_text()
+        for expected in (
+            "vm.swappiness = 100",
+            "vm.page-cluster = 0",
+            "vm.dirty_bytes = 268435456",
+            "vm.max_map_count = 1048576",
+        ):
+            self.assertIn(expected, sysctl_conf)
+
+        fstab_text = fstab.read_text()
+        self.assertNotIn("1a7a76e6-144d-4062-872f-68ec10d5e240", fstab_text)
+        self.assertIn(
+            "tmpfs /tmp tmpfs size=16G,mode=1777,nosuid,nodev,noatime 0 0", fstab_text
+        )
+        self.assertRegex(self.play(tuning_tasks, tuning_vars), r"changed=0\b")
+
+        state_path = self.base / "virsh_state.json"
+        initial_state = {
+            "rancher-manager": {
+                "state": "running",
+                "config": {"0": "0-31", "1": "0-31"},
+                "live": {"0": "0-31", "1": "0-31"},
+            },
+            "win11-looking-glass": {
+                "state": "shut off",
+                "config": {"0": "0-31", "1": "0-31"},
+            },
+        }
+        state_path.write_text(json.dumps(initial_state))
+        mock_bin = self.base / "bin"
+        mock_bin.mkdir(exist_ok=True)
+        virsh = mock_bin / "virsh"
+        virsh.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "state_file = os.environ['TEST_VIRSH_STATE']\n"
+            "with open(state_file) as f:\n"
+            "    data = json.load(f)\n"
+            "args = sys.argv[1:]\n"
+            "if args[:2] == ['--connect', 'qemu:///system']:\n"
+            "    args = args[2:]\n"
+            "cmd, domain = args[0], args[1]\n"
+            "if domain not in data:\n"
+            "    sys.exit(1)\n"
+            "dom = data[domain]\n"
+            "if cmd == 'domstate':\n"
+            "    print(dom['state'])\n"
+            "    sys.exit(0)\n"
+            "if cmd == 'vcpupin':\n"
+            "    rest = args[2:]\n"
+            "    flags = [a for a in rest if a.startswith('--')]\n"
+            "    pos = [a for a in rest if not a.startswith('--')]\n"
+            "    if not pos:\n"
+            "        scope = 'live' if '--live' in flags else 'config'\n"
+            "        for vcpu, cpuset in dom[scope].items():\n"
+            "            print(f' {vcpu}    {cpuset}')\n"
+            "        sys.exit(0)\n"
+            "    vcpu, cpuset = pos[0], pos[1]\n"
+            "    if '--config' in flags:\n"
+            "        dom['config'][vcpu] = cpuset\n"
+            "    if '--live' in flags:\n"
+            "        dom['live'][vcpu] = cpuset\n"
+            "    with open(state_file, 'w') as f:\n"
+            "        json.dump(data, f)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(1)\n"
+        )
+        virsh.chmod(0o755)
+        self.env["PATH"] = str(mock_bin) + os.pathsep + self.env["PATH"]
+        self.env["TEST_VIRSH_STATE"] = str(state_path)
+
+        pin_tasks = [
+            {"ansible.builtin.include_tasks": str(ROLES / "system_tuning/tasks/kvm_pinning.yml")}
+        ]
+        pin_vars = {
+            "system_tuning_libvirt_uri": "qemu:///system",
+            "system_tuning_kvm_vcpu_pins": [
+                {"domain": "rancher-manager", "cpuset": "8-15,24-31"},
+                {"domain": "win11-looking-glass", "cpuset": "8-15,24-31"},
+                {"domain": "missing-vm", "cpuset": "8-15,24-31"},
+            ],
+        }
+        check_output = self.play(pin_tasks, pin_vars, extra_args=("--check",))
+        self.assertRegex(check_output, r"changed=1\b")
+        self.assertIn(
+            "changed: [localhost] => (item=rancher-manager -> 8-15,24-31)", check_output
+        )
+        self.assertIn(
+            "changed: [localhost] => (item=win11-looking-glass -> 8-15,24-31)",
+            check_output,
+        )
+        self.assertIn(
+            "ok: [localhost] => (item=missing-vm -> 8-15,24-31)", check_output
+        )
+        self.assertEqual(json.loads(state_path.read_text()), initial_state)
+
+        apply_output = self.play(pin_tasks, pin_vars)
+        self.assertRegex(apply_output, r"changed=1\b")
+        self.assertIn(
+            "changed: [localhost] => (item=rancher-manager -> 8-15,24-31)", apply_output
+        )
+        self.assertIn(
+            "changed: [localhost] => (item=win11-looking-glass -> 8-15,24-31)",
+            apply_output,
+        )
+        self.assertIn(
+            "ok: [localhost] => (item=missing-vm -> 8-15,24-31)", apply_output
+        )
+        updated_state = json.loads(state_path.read_text())
+        self.assertEqual(
+            updated_state["rancher-manager"]["config"],
+            {"0": "8-15,24-31", "1": "8-15,24-31"},
+        )
+        self.assertEqual(
+            updated_state["rancher-manager"]["live"],
+            {"0": "8-15,24-31", "1": "8-15,24-31"},
+        )
+        self.assertEqual(
+            updated_state["win11-looking-glass"]["config"],
+            {"0": "8-15,24-31", "1": "8-15,24-31"},
+        )
+
+        repeat_output = self.play(pin_tasks, pin_vars)
+        self.assertRegex(repeat_output, r"changed=0\b")
+
+    def test_portage_depclean_defers_unresolved_dependencies_but_surfaces_real_errors(
+        self,
+    ):
+        main_tasks = yaml.safe_load((ROLES / "portage/tasks/main.yml").read_text())
+        depclean_tasks = [
+            t
+            for t in main_tasks
+            if t.get("name")
+            in (
+                "Remove unneeded packages",
+                "Warn when depclean is deferred pending a @world update",
+            )
+        ]
+        self.assertEqual(len(depclean_tasks), 2)
+
+        pylib = self.base / "pylib"
+        (pylib / "portage").mkdir(parents=True)
+        (pylib / "portage/__init__.py").write_text("")
+        (pylib / "portage/dbapi.py").write_text("class vartree:\n    vardbapi = None\n")
+        (pylib / "portage/exception.py").write_text(
+            "class InvalidAtom(Exception):\n    pass\n"
+        )
+
+        mock_bin = self.base / "bin"
+        mock_bin.mkdir(exist_ok=True)
+        emerge = mock_bin / "emerge"
+        emerge.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "mode = os.environ['TEST_EMERGE_MODE']\n"
+            "if mode == 'unresolved':\n"
+            "    sys.stderr.write(' * Dependencies could not be completely resolved due to\\n')\n"
+            "    sys.exit(1)\n"
+            "if mode == 'error':\n"
+            "    sys.stderr.write(' * Permission denied\\n')\n"
+            "    sys.exit(1)\n"
+            "if mode == 'cleaned':\n"
+            "    sys.stdout.write('Number removed: 2\\n')\n"
+            "    sys.exit(0)\n"
+            "sys.exit(2)\n"
+        )
+        emerge.chmod(0o755)
+        self.env["PATH"] = str(mock_bin) + os.pathsep + self.env["PATH"]
+        existing_py = self.env.get("PYTHONPATH", "")
+        self.env["PYTHONPATH"] = (
+            f"{pylib}{os.pathsep}{existing_py}" if existing_py else str(pylib)
+        )
+
+        self.env["TEST_EMERGE_MODE"] = "unresolved"
+        deferred = self.play(depclean_tasks, {"portage_depclean": True}, success=True)
+        self.assertRegex(deferred, r"changed=0\b")
+        self.assertIn("Portage deferred depclean", deferred)
+
+        self.env["TEST_EMERGE_MODE"] = "error"
+        self.play(depclean_tasks, {"portage_depclean": True}, success=False)
+
+        self.env["TEST_EMERGE_MODE"] = "cleaned"
+        cleaned = self.play(depclean_tasks, {"portage_depclean": True}, success=True)
+        self.assertRegex(cleaned, r"changed=1\b")
+        self.assertNotIn("Portage deferred depclean", cleaned)
+
+        upgrade_list = subprocess.run(
+            [
+                "make",
+                "portage_upgrade",
+                "INVENTORY_FILE=hosts_gentoo",
+                "ANSIBLE_ARGS=--list-tasks",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(
+            upgrade_list.returncode, 0, upgrade_list.stdout + upgrade_list.stderr
+        )
+        self.assertIn(
+            "Upgrade @world packages and reconcile changed dependencies",
+            upgrade_list.stdout,
+        )
+        self.assertIn("Remove unneeded packages", upgrade_list.stdout)
+
+        default_list = subprocess.run(
+            [
+                "make",
+                "gentoo",
+                "INVENTORY_FILE=hosts_gentoo",
+                "ANSIBLE_ARGS=--list-tasks",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(
+            default_list.returncode, 0, default_list.stdout + default_list.stderr
+        )
+        self.assertNotIn(
+            "Upgrade @world packages and reconcile changed dependencies",
+            default_list.stdout,
+        )
+
     def _dae_verify_and_template_tasks(self, config_dest):
         """Return the dae URI assertion task followed by rendering config.dae.j2."""
         block_tasks = yaml.safe_load((ROLES / "dae/tasks/main.yml").read_text())[0][

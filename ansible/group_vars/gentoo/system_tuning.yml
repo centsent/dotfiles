@@ -1,0 +1,13 @@
+---
+# Ryzen 9 5950X dual-CCD topology:
+#   CCD0 (L3#0): CPUs 0-7,16-23  -> Host desktop, Hyprland, PipeWire audio
+#   CCD1 (L3#1): CPUs 8-15,24-31 -> Persistent & heavy KVM guests
+system_tuning_kvm_vcpu_pins:
+  - domain: rancher-manager
+    cpuset: "8-15,24-31"
+  - domain: sentry
+    cpuset: "8-15,24-31"
+  - domain: parking-node
+    cpuset: "8-15,24-31"
+  - domain: win11-looking-glass
+    cpuset: "8-15,24-31"

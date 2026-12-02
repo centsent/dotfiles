@@ -1,0 +1,4 @@
+# Managed by Ansible (system_tuning role)
+{% for key, value in system_tuning_sysctls | dictsort %}
+{{ key }} = {{ value }}
+{% endfor %}
