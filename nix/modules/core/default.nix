@@ -5,6 +5,7 @@
     ./environment.nix
     ./font.nix
     ./git.nix
+    ./git-commit.nix
     ./shell.nix
   ];
 }

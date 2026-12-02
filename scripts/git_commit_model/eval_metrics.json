@@ -1,0 +1,313 @@
+{
+  "base_model": "Qwen/Qwen3-4B-Instruct-2507",
+  "gpu": "NVIDIA A100-SXM4-40GB",
+  "vram_gib": 39.49,
+  "training_mode": "bf16_lora",
+  "train_samples": 1789,
+  "val_samples": 148,
+  "epochs": 2,
+  "learning_rate": 0.00015,
+  "lora_r": 32,
+  "lora_alpha": 64,
+  "train_seconds": 3766.3,
+  "train_loss_final": 0.5795,
+  "loss_history": [
+    {
+      "loss": 1.3949801445007324,
+      "grad_norm": 0.6118887662887573,
+      "learning_rate": 0.00014970092524520386,
+      "epoch": 0.1787709497206704,
+      "step": 20
+    },
+    {
+      "loss": 0.793478536605835,
+      "grad_norm": 0.537781834602356,
+      "learning_rate": 0.00014445013463788,
+      "epoch": 0.3575418994413408,
+      "step": 40
+    },
+    {
+      "loss": 0.6659565448760987,
+      "grad_norm": 0.81796795129776,
+      "learning_rate": 0.00013308631673243992,
+      "epoch": 0.5363128491620112,
+      "step": 60
+    },
+    {
+      "eval_loss": 0.7130119800567627,
+      "eval_runtime": 36.976,
+      "eval_samples_per_second": 4.003,
+      "eval_steps_per_second": 2.001,
+      "epoch": 0.5363128491620112,
+      "step": 60
+    },
+    {
+      "loss": 0.6275080680847168,
+      "grad_norm": 0.6456946134567261,
+      "learning_rate": 0.00011660971910837341,
+      "epoch": 0.7150837988826816,
+      "step": 80
+    },
+    {
+      "loss": 0.5963316440582276,
+      "grad_norm": 0.749545693397522,
+      "learning_rate": 9.647061816300017e-05,
+      "epoch": 0.8938547486033519,
+      "step": 100
+    },
+    {
+      "loss": 0.4907139778137207,
+      "grad_norm": 0.6364032030105591,
+      "learning_rate": 7.444166523069846e-05,
+      "epoch": 1.071508379888268,
+      "step": 120
+    },
+    {
+      "eval_loss": 0.7211152911186218,
+      "eval_runtime": 36.9561,
+      "eval_samples_per_second": 4.005,
+      "eval_steps_per_second": 2.002,
+      "epoch": 1.071508379888268,
+      "step": 120
+    },
+    {
+      "loss": 0.39103529453277586,
+      "grad_norm": 1.0156888961791992,
+      "learning_rate": 5.2461857137410004e-05,
+      "epoch": 1.2502793296089385,
+      "step": 140
+    },
+    {
+      "loss": 0.3755778789520264,
+      "grad_norm": 0.6680847406387329,
+      "learning_rate": 3.2465864961631747e-05,
+      "epoch": 1.429050279329609,
+      "step": 160
+    },
+    {
+      "loss": 0.35131781101226806,
+      "grad_norm": 0.9888252019882202,
+      "learning_rate": 1.6213743549344995e-05,
+      "epoch": 1.6078212290502794,
+      "step": 180
+    },
+    {
+      "eval_loss": 0.7129971385002136,
+      "eval_runtime": 36.965,
+      "eval_samples_per_second": 4.004,
+      "eval_steps_per_second": 2.002,
+      "epoch": 1.6078212290502794,
+      "step": 180
+    },
+    {
+      "loss": 0.360930061340332,
+      "grad_norm": 0.8882921934127808,
+      "learning_rate": 5.136010816225871e-06,
+      "epoch": 1.7865921787709498,
+      "step": 200
+    },
+    {
+      "loss": 0.3734099864959717,
+      "grad_norm": 1.58040189743042,
+      "learning_rate": 2.0773301595237714e-07,
+      "epoch": 1.96536312849162,
+      "step": 220
+    },
+    {
+      "eval_loss": 0.7158047556877136,
+      "eval_runtime": 36.928,
+      "eval_samples_per_second": 4.008,
+      "eval_steps_per_second": 2.004,
+      "epoch": 2.0,
+      "step": 224
+    }
+  ],
+  "baseline": {
+    "tag": "baseline",
+    "num_eval_total": 60,
+    "num_eval_all": 30,
+    "num_eval_grouped": 30,
+    "json_valid_rate": 0.7333,
+    "schema_valid_rate": 0.7333,
+    "all_type_accuracy": 0.3,
+    "all_header_format_rate": 0.8667,
+    "grouped_exact_coverage_rate": 0.3333,
+    "grouped_pair_f1": 0.3346,
+    "eval_seconds": 155.4,
+    "samples_preview": [
+      {
+        "mode": "all",
+        "gold": {
+          "type": "chore",
+          "scope": "",
+          "subject": "update dependency oxfmt to ^0.77.0",
+          "body": ""
+        },
+        "pred_raw": "{\n  \"type\": \"perf\",\n  \"scope\": \"dependencies\",\n  \"subject\": \"Update oxfmt to v0.77.0 for improved performance and stability\",\n  \"body\": \"- Upgrade oxfmt from 0.76.0 to 0.77.0\\n- Corresponding updates in pnpm-lock.yaml reflect the new version\"\n}"
+      },
+      {
+        "mode": "all",
+        "gold": {
+          "type": "fix",
+          "scope": "args",
+          "subject": "set the include-path if workdir is set",
+          "body": "- fix(args): set the include-path if workdir is set\n- style(fmt): fix formatting\n- fix: fix the fixture\n- fix(fixture): fix the fixture"
+        },
+        "pred_raw": "{\n  \"type\": \"feat\",\n  \"scope\": \"test-fixtures\",\n  \"subject\": \"Add test fixture for workdir include path functionality\",\n  \"body\": \"- Added new fixture with cliff.toml, commit.sh, and expected.md for testing workdir include path\\n- Updated test-fixtures.yml to include the new test case\\n- Modified git-cliff src to support include_path with workdir path pattern\"\n}"
+      },
+      {
+        "mode": "grouped",
+        "gold": {
+          "commits": [
+            {
+              "files": [
+                "src/plugins/packslip.rs",
+                "src/toolset/tool_version.rs"
+              ],
+              "type": "perf",
+              "scope": "toolset",
+              "subject": "stop copying each tool's locked platforms on every command",
+              "body": "- In a project with a `mise.lock`, every mise command copied each tool's\n- locked platform data (URLs, checksums, sizes, provenance for every\n- platform) several times over. That copying was about 9% of the work of\n- AI-assisted \u2014 Tool: Claude Code; model: anthropic/claude-fable-5-2;"
+            }
+          ]
+        },
+        "pred_raw": "{\n  \"commits\": [\n    {\n      \"type\": \"refactor\",\n      \"scope\": \"toolset\",\n      \"subject\": \"refactor lock_platforms to use Arc<BTreeMap> for shared platform data\",\n      \"files\": [\n        \"src/toolset/tool_version.rs\"\n      ],\n      \"body\": \"- Introduce `LockPlatforms` struct wrapping `Arc<BTreeMap<String, PlatformInfo>>` to enable shared ownership across clones.\\n- Implement `From<BTreeMap<String, PlatformInfo>>` and `into_map()` for conversion.\\n- Add `Deref` and `DerefMut` to allow seamless access and mutation.\\n- Implement `IntoIterator` for iteration over platform info.\\n- Update `ToolV"
+      },
+      {
+        "mode": "grouped",
+        "gold": {
+          "commits": [
+            {
+              "files": [
+                ".github/fixtures/test-nested-tags/cliff.toml",
+                ".github/fixtures/test-nested-tags/commit.sh",
+                ".github/fixtures/test-nested-tags/expected.md",
+                ".github/workflows/test-fixtures.yml",
+                "git-cliff-core/src/release.rs",
+                "git-cliff-core/src/repo.rs"
+              ],
+              "type": "fix",
+              "scope": "git",
+              "subject": "handle nested annotated tags",
+              "body": "- fix: handling of nested annotated tags\n- test: simplify nested tags fixture and add --no-gpg-sign\n- fix: replace sort_by with sort_by_key per clippy\n- fix: replace sort_by with sort_by_key per clippy"
+            },
+            {
+              "files": [
+                "crates/mise-util/src/file.rs",
+                "crates/mise-util/src/file/tests/symlinks.rs"
+              ],
+              "type": "fix",
+              "scope": "bootstrap",
+              "subject": "preserve directory xattrs when staging DMGs",
+              "body": "- ## Summary\n- Preserve macOS directory extended attributes while staging DMG\n- contents, including the `com.apple.FinderInfo` attribute that the\n- Keep the existing volume metadata exclusions and symlink handling."
+            },
+            {
+              "files": [
+                "src/dev/server.ts"
+              ],
+              "type": "fix",
+              "scope": "dev",
+              "subject": "await worker shutdown before replacing it",
+              "body": ""
+            }
+          ]
+        },
+        "pred_raw": "0\n+                .time()\n+                .seconds(),\n+            commit.time().seconds()\n+        );\n+        Ok(())\n+    }\n+\n     #[test]\n     fn git_tag_with_empty_message() -> Result<()> {\n         let (repo, temp_dir) = create_temp_repo();\n@@ -1000,6 +1039,10 @@ impl Repository {\n         let mut tags = Vec::new();\n         for tag in tags {\n             if tag.0.is_tag() {\n+                // Skip tags that are not a commit\n+                if tag.0.is_tag() && tag.0.tag_name().is_some() {\n+                    continue;\n+                }\n             }\n             tags.push(tag);\n  "
+      }
+    ]
+  },
+  "finetuned": {
+    "tag": "finetuned",
+    "num_eval_total": 60,
+    "num_eval_all": 30,
+    "num_eval_grouped": 30,
+    "json_valid_rate": 0.8333,
+    "schema_valid_rate": 0.8333,
+    "all_type_accuracy": 0.9333,
+    "all_header_format_rate": 1.0,
+    "grouped_exact_coverage_rate": 0.6667,
+    "grouped_pair_f1": 0.6073,
+    "eval_seconds": 179.1,
+    "samples_preview": [
+      {
+        "mode": "all",
+        "gold": {
+          "type": "chore",
+          "scope": "",
+          "subject": "update dependency oxfmt to ^0.77.0",
+          "body": ""
+        },
+        "pred_raw": "{\"type\": \"chore\", \"scope\": \"\", \"subject\": \"update dependency oxfmt to ^0.77.0\", \"body\": \"\"}"
+      },
+      {
+        "mode": "all",
+        "gold": {
+          "type": "fix",
+          "scope": "args",
+          "subject": "set the include-path if workdir is set",
+          "body": "- fix(args): set the include-path if workdir is set\n- style(fmt): fix formatting\n- fix: fix the fixture\n- fix(fixture): fix the fixture"
+        },
+        "pred_raw": "{\"type\": \"fix\", \"scope\": \"args\", \"subject\": \"resolve workdir config paths before applying them\", \"body\": \"- fix(args): resolve workdir config paths before applying them\\n- style: use `changelog.config` for config access\\n- test: add test fixture for workdir include paths\"}"
+      },
+      {
+        "mode": "grouped",
+        "gold": {
+          "commits": [
+            {
+              "files": [
+                "src/plugins/packslip.rs",
+                "src/toolset/tool_version.rs"
+              ],
+              "type": "perf",
+              "scope": "toolset",
+              "subject": "stop copying each tool's locked platforms on every command",
+              "body": "- In a project with a `mise.lock`, every mise command copied each tool's\n- locked platform data (URLs, checksums, sizes, provenance for every\n- platform) several times over. That copying was about 9% of the work of\n- AI-assisted \u2014 Tool: Claude Code; model: anthropic/claude-fable-5-2;"
+            }
+          ]
+        },
+        "pred_raw": "{\"commits\": [{\"files\": [\"src/plugins/packslip.rs\", \"src/toolset/tool_version.rs\"], \"type\": \"perf\", \"scope\": \"install\", \"subject\": \"stop cloning mise.lock's platform records on every command\", \"body\": \"- Installing a tool that is already installed and up to date (such as\\n- `node = \\\"lts\\\"` or `python = \\\"3.15\\\"`) is now about 100x faster. Before,\\n- `mise install` listed every `ToolVersion` of every plugin, and for each\\n- AI-assisted \u2014 Tool: Claude Code; model: anthropic/claude-sonnet-5-5;\"}]}"
+      },
+      {
+        "mode": "grouped",
+        "gold": {
+          "commits": [
+            {
+              "files": [
+                ".github/fixtures/test-nested-tags/cliff.toml",
+                ".github/fixtures/test-nested-tags/commit.sh",
+                ".github/fixtures/test-nested-tags/expected.md",
+                ".github/workflows/test-fixtures.yml",
+                "git-cliff-core/src/release.rs",
+                "git-cliff-core/src/repo.rs"
+              ],
+              "type": "fix",
+              "scope": "git",
+              "subject": "handle nested annotated tags",
+              "body": "- fix: handling of nested annotated tags\n- test: simplify nested tags fixture and add --no-gpg-sign\n- fix: replace sort_by with sort_by_key per clippy\n- fix: replace sort_by with sort_by_key per clippy"
+            },
+            {
+              "files": [
+                "crates/mise-util/src/file.rs",
+                "crates/mise-util/src/file/tests/symlinks.rs"
+              ],
+              "type": "fix",
+              "scope": "bootstrap",
+              "subject": "preserve directory xattrs when staging DMGs",
+              "body": "- ## Summary\n- Preserve macOS directory extended attributes while staging DMG\n- contents, including the `com.apple.FinderInfo` attribute that the\n- Keep the existing volume metadata exclusions and symlink handling."
+            },
+            {
+              "files": [
+                "src/dev/server.ts"
+              ],
+              "type": "fix",
+              "scope": "dev",
+              "subject": "await worker shutdown before replacing it",
+              "body": ""
+            }
+          ]
+        },
+        "pred_raw": "0\n+                .time()\n+                .seconds(),\n+            commit.time().seconds()\n+        );\n+        Ok(())\n+    }\n+\n+    #[test]\n+    fn git_nested_tag_sorting() -> Result<()> {\n+        let (repo, temp_dir) = create_temp_repo();\n+        let path = temp_dir.path();\n+\n+        let commit1 = create_commit_with_files(&repo, vec![(\"initial.txt\", \"initial content\")]);\n+        let commit2 = create_commit_with_files(&repo, vec![(\"initial.txt\", \"initial content\")]);\n+\n+        Command::new(\"git\")\n+            .args([\"tag\", \"-a\", \"v1.0.0-stable\", \"-m\", \"s\", \"v1.0.0-staging\"])\n+         "
+      }
+    ]
+  }
+}

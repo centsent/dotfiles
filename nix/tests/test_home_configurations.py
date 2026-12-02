@@ -48,12 +48,15 @@ class HomeConfigurationsTest(unittest.TestCase):
                 self.assertNotIn("$HOME/.local/bin/mise", config["shell"])
                 self.assertIn("dotfiles-tools-sync", config["packages"])
                 self.assertIn("dotfiles-doom-sync", config["packages"])
+                self.assertIn("dotfiles-git-commit", config["packages"])
                 for script in config["activation"].values():
                     for command in (
                         "mise install",
                         "mise.run",
                         "DOOM_EXEC",
                         "doom sync",
+                        "ollama pull",
+                        "ollama create",
                     ):
                         self.assertNotIn(command, script)
                 self.assertEqual(config["tmuxPlugins"], 0)

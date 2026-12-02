@@ -1,0 +1,24 @@
+{
+  "repos_cloned": 12,
+  "total_extracted_commits": 2383,
+  "train_pool_commits": 2098,
+  "val_pool_commits": 285,
+  "train_examples": 1900,
+  "train_all": 850,
+  "train_grouped": 1050,
+  "val_examples": 160,
+  "val_all": 80,
+  "val_grouped": 80,
+  "type_distribution": {
+    "build": 24,
+    "chore": 387,
+    "ci": 76,
+    "docs": 210,
+    "feat": 329,
+    "fix": 1068,
+    "perf": 75,
+    "refactor": 80,
+    "style": 8,
+    "test": 126
+  }
+}

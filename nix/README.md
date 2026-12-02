@@ -101,11 +101,16 @@ names: an unchanged configuration should fetch the same source on a new machine.
 
 ## Shell helpers
 
-`aic` asks `agy` to commit all staged, unstaged, and untracked changes in one
-Conventional Commit. `aim` asks it to group the changes into separate commits;
-it requires an empty index, so commit or unstage existing staged changes first.
-Both helpers use the Git worktree root, preserve your current directory, forward
-additional arguments to `agy`, and instruct it not to push.
+`aic` invokes `dotfiles-git-commit --mode all` backed by the local Ollama model
+(`dotfiles-git-commit:latest`, fine-tuned from `Qwen3-4B-Instruct-2507` and
+quantized to `Q4_K_M`) to stage all staged, unstaged, and untracked changes in
+one Conventional Commit. `aim` invokes `dotfiles-git-commit --mode grouped` to
+partition uncommitted changes into separate atomic Conventional Commits; it
+requires an empty index, so commit or unstage existing staged changes first.
+Both helpers resolve the Git worktree root, preserve your current directory,
+forward additional arguments (`--model`, `--dry-run`, `--hint`, etc.) to
+`dotfiles-git-commit`, and never push to a remote. On Linux, Home Manager also
+provides a user `ollama.service` on `127.0.0.1:11434` (`OLLAMA_KEEP_ALIVE=3m`).
 
 Use `rip`, `xcp`, `bat`, and `procs` by name. The standard `rm`, `cp`, `cat`, and
 `ps` names retain their normal behavior, and `gh` uses the Nix-installed GitHub CLI.

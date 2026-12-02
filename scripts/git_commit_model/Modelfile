@@ -1,0 +1,31 @@
+# Ollama Modelfile template for the fine-tuned Qwen3-4B-Instruct-2507 git commit model.
+# Replace FROM with the local path to dotfiles-git-commit-q4_k_m.gguf before running:
+#   OLLAMA_HOST=127.0.0.1:11434 ollama create dotfiles-git-commit:q4_k_m -f Modelfile
+#   OLLAMA_HOST=127.0.0.1:11434 ollama cp dotfiles-git-commit:q4_k_m dotfiles-git-commit:latest
+
+FROM /mnt/fluxo-nas/local/gentty/models/gguf/dotfiles-git-commit/dotfiles-git-commit-q4_k_m.gguf
+
+PARAMETER temperature 0.1
+PARAMETER top_p 0.9
+PARAMETER num_ctx 16384
+PARAMETER stop "<|im_start|>"
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"
+
+TEMPLATE """{{- if .Messages }}
+{{- if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}
+{{- range .Messages }}
+{{- if ne .Role "system" }}<|im_start|>{{ .Role }}
+{{ .Content }}<|im_end|>
+{{ end }}
+{{- end }}<|im_start|>assistant
+{{ else }}
+{{- if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+<|im_start|>assistant
+{{ .Response }}<|im_end|>
+{{- end }}"""

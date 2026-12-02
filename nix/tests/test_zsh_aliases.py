@@ -1,7 +1,7 @@
 """Exercise the evaluated Nix aliases in Zsh with real temporary Git repositories.
 
 Run with: python3 nix/tests/test_zsh_aliases.py
-Requires nix, zsh, and git. The agy executable is mocked; no AI requests are made.
+Requires nix, zsh, and git. The dotfiles-git-commit executable is mocked; no AI requests are made.
 """
 
 import json
@@ -37,22 +37,22 @@ class GitAliasesTest(unittest.TestCase):
         self.calls = self.base / "calls.jsonl"
         mock_bin = self.base / "bin"
         mock_bin.mkdir()
-        agy = mock_bin / "agy"
-        agy.write_text(
+        helper = mock_bin / "dotfiles-git-commit"
+        helper.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys\n"
-            "with open(os.environ['AGY_TEST_CALLS'], 'a') as calls:\n"
+            "with open(os.environ['COMMIT_TEST_CALLS'], 'a') as calls:\n"
             "    calls.write(json.dumps({'cwd': os.getcwd(), 'args': sys.argv[1:]}) + '\\n')\n"
-            "sys.exit(int(os.environ.get('AGY_TEST_EXIT', '0')))\n"
+            "sys.exit(int(os.environ.get('COMMIT_TEST_EXIT', '0')))\n"
         )
-        agy.chmod(0o755)
+        helper.chmod(0o755)
         self.env = {
             key: value for key, value in os.environ.items()
             if not key.startswith("GIT_")
         }
         self.env.update(
             PATH=str(mock_bin) + os.pathsep + os.environ["PATH"],
-            AGY_TEST_CALLS=str(self.calls),
+            COMMIT_TEST_CALLS=str(self.calls),
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=os.devnull,
         )
@@ -78,7 +78,7 @@ class GitAliasesTest(unittest.TestCase):
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
 
     def test_nested_directory_and_argument_forwarding(self):
-        for name in ("aic", "aim"):
+        for name, expected_mode in (("aic", "all"), ("aim", "grouped")):
             with self.subTest(alias=name):
                 result = self.run_alias(
                     f'{name} --model "test model"\nprintf "%s" "$PWD"'
@@ -88,9 +88,10 @@ class GitAliasesTest(unittest.TestCase):
                 self.assertTrue(self.read_calls(), result.stderr)
                 call = self.read_calls()[-1]
                 self.assertEqual(call["cwd"], str(self.repo))
-                self.assertEqual(call["args"][:3], ["--add-dir", str(self.repo), "--prompt"])
-                self.assertIn(str(self.repo), call["args"][3])
-                self.assertEqual(call["args"][4:], ["--model", "test model"])
+                self.assertEqual(
+                    call["args"],
+                    ["--mode", expected_mode, "--repo", str(self.repo), "--model", "test model"],
+                )
 
     def test_non_repository_does_not_launch_agent(self):
         for name in ("aic", "aim"):
@@ -102,7 +103,7 @@ class GitAliasesTest(unittest.TestCase):
     def test_agent_failure_is_returned(self):
         for name in ("aic", "aim"):
             with self.subTest(alias=name):
-                result = self.run_alias(name, AGY_TEST_EXIT="37")
+                result = self.run_alias(name, COMMIT_TEST_EXIT="37")
                 self.assertEqual(result.returncode, 37, result.stderr)
 
     def test_grouped_commits_reject_existing_index_without_changing_it(self):
@@ -136,13 +137,16 @@ class GitAliasesTest(unittest.TestCase):
         self.git("worktree", "add", "-qb", "test-worktree", str(worktree))
         nested = worktree / "nested"
         nested.mkdir()
-        for name in ("aic", "aim"):
+        for name, expected_mode in (("aic", "all"), ("aim", "grouped")):
             with self.subTest(alias=name):
                 result = self.run_alias(name, cwd=nested)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 call = self.read_calls()[-1]
                 self.assertEqual(call["cwd"], str(worktree))
-                self.assertEqual(call["args"][1], str(worktree))
+                self.assertEqual(
+                    call["args"],
+                    ["--mode", expected_mode, "--repo", str(worktree)],
+                )
 
 
 if __name__ == "__main__":
