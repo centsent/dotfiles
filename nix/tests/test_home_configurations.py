@@ -31,6 +31,9 @@ class HomeConfigurationsTest(unittest.TestCase):
                       packages = map (p: p.pname or p.name) c.home.packages;
                       tmuxPlugins = builtins.length c.programs.tmux.plugins;
                       tmuxConfig = c.xdg.configFile."tmux/tmux.conf".enable;
+                      sshEnable = c.programs.ssh.enable;
+                      sshSopsPath = c.sops.secrets.tailscale_ssh_config.path;
+                      sshConfigText = c.home.file.".ssh/config".text;
                       stateVersion = c.home.stateVersion;
                       derivation = c.home.activationPackage.drvPath;
                     }""",
@@ -61,6 +64,20 @@ class HomeConfigurationsTest(unittest.TestCase):
                         self.assertNotIn(command, script)
                 self.assertEqual(config["tmuxPlugins"], 0)
                 self.assertTrue(config["tmuxConfig"])
+                self.assertTrue(config["sshEnable"])
+                self.assertTrue(
+                    config["sshSopsPath"].endswith(
+                        "/.ssh/config.d/10-tailscale-sops.conf"
+                    )
+                )
+                for expected in (
+                    "Include config.d/*.conf",
+                    "ControlMaster auto",
+                    "ControlPath ~/.ssh/cm-%C",
+                    "ControlPersist 15m",
+                    "ServerAliveInterval 25",
+                ):
+                    self.assertIn(expected, config["sshConfigText"])
                 self.assertEqual(config["stateVersion"], "25.05")
                 self.assertTrue(config["derivation"].endswith(".drv"))
 
