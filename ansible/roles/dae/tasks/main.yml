@@ -5,13 +5,17 @@
       ansible.builtin.stat:
         path: /usr/share/dae/geosite.dat
       register: dae_geosite_stat
+      when: dae_update_geodata | bool
 
     - name: Remove geosite.dat symlink
       become: true
       ansible.builtin.file:
         path: /usr/share/dae/geosite.dat
         state: absent
-      when: dae_geosite_stat.stat.islnk is defined and dae_geosite_stat.stat.islnk
+      when:
+        - dae_update_geodata | bool
+        - dae_geosite_stat.stat.islnk is defined
+        - dae_geosite_stat.stat.islnk
 
     # These URLs track the newest release, so the file has to be re-fetched to
     # pick up changes. get_url only reports changed (and only notifies the
@@ -23,19 +27,24 @@
         dest: /usr/share/dae/geosite.dat
         mode: '0644'
         force: true
+      when: dae_update_geodata | bool
       notify: Restart dae
 
     - name: Check status of geoip.dat
       ansible.builtin.stat:
         path: /usr/share/dae/geoip.dat
       register: dae_geoip_stat
+      when: dae_update_geodata | bool
 
     - name: Remove geoip.dat symlink
       become: true
       ansible.builtin.file:
         path: /usr/share/dae/geoip.dat
         state: absent
-      when: dae_geoip_stat.stat.islnk is defined and dae_geoip_stat.stat.islnk
+      when:
+        - dae_update_geodata | bool
+        - dae_geoip_stat.stat.islnk is defined
+        - dae_geoip_stat.stat.islnk
 
     - name: Download geoip.dat
       become: true
@@ -44,6 +53,7 @@
         dest: /usr/share/dae/geoip.dat
         mode: '0644'
         force: true
+      when: dae_update_geodata | bool
       notify: Restart dae
 
     - name: Ensure dae configuration directory exists

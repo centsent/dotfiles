@@ -5,3 +5,4 @@ dae_config_group: root
 dae_config_mode: "0640"
 
 dae_service_name: dae
+dae_update_geodata: true

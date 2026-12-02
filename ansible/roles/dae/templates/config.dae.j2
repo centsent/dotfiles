@@ -44,20 +44,20 @@ group {
 }
 
 routing {
-  pname(NetworkManager, systemd-resolved, dnsmasq, tailscaled) -> must_direct
+  pname(NetworkManager, systemd-resolved, dnsmasq, dhcpcd, iwd, chronyd, tailscaled, tailscale) -> must_direct
   pname(sshd) -> direct
 
   dip(224.0.0.0/3, 'ff00::/8') -> direct
-  dip(100.64.0.0/10) -> direct
+  dip(100.64.0.0/10, 'fd7a:115c:a1e0::/48', 125.31.2.85/32) -> direct
   dip(geoip:private) -> direct
 
-  l4proto(udp) && dport(123) -> direct
+  l4proto(udp) && dport(123, 3478, 41641) -> direct
 
   domain(geosite:tencent) -> direct
   pname(wechat) -> direct
   domain(qq.com, weixin.com, qlogo.cn) -> direct
 
-  domain(taifungbank.com, epark-mo.com, mnetwork.center, ipinfo.io, wanmen.ltd) -> direct
+  domain(taifungbank.com, epark-mo.com, mnetwork.center, ipinfo.io, wanmen.ltd, iwanmen.com, fluxo.local) -> direct
 
   domain(geosite:cn) -> direct
   dip(geoip:cn) -> direct
