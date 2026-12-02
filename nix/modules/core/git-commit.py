@@ -33,10 +33,13 @@ COMMIT_TYPES: list[str] = [
 DEFAULT_MODEL = "dotfiles-git-commit:latest"
 DEFAULT_HOST = "http://127.0.0.1:11434"
 DEFAULT_KEEP_ALIVE = "3m"
-DEFAULT_NUM_CTX = 16384
-MAX_TOTAL_PROMPT_CHARS = 36000
-MAX_FILE_DIFF_LINES = 120
-MAX_FILE_DIFF_CHARS = 4000
+DEFAULT_NUM_CTX = 6144
+DEFAULT_NUM_PREDICT = 1024
+DEFAULT_REPEAT_PENALTY = 1.05
+DEFAULT_TIMEOUT = 120
+MAX_TOTAL_PROMPT_CHARS = 13500
+MAX_FILE_DIFF_LINES = 90
+MAX_FILE_DIFF_CHARS = 3000
 MAX_LOCKFILE_DIFF_LINES = 20
 
 LOCKFILE_PATTERNS = (
@@ -77,46 +80,6 @@ SYSTEM_PROMPT_GROUPED = (
     "2. Keep cohesive changes together (e.g. a feature/fix and its corresponding unit test or config template belong in the same commit).\n"
     "3. Separate unrelated concerns (e.g. independent roles/modules, CI workflows, documentation, or unrelated fixes) into distinct commits, ordered logically."
 )
-
-SINGLE_COMMIT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "type": {"type": "string", "enum": COMMIT_TYPES},
-        "scope": {"type": "string"},
-        "subject": {"type": "string", "minLength": 3},
-        "body": {"type": "string"},
-    },
-    "required": ["type", "scope", "subject", "body"],
-    "additionalProperties": False,
-}
-
-GROUPED_COMMITS_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "commits": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-                "type": "object",
-                "properties": {
-                    "files": {
-                        "type": "array",
-                        "minItems": 1,
-                        "items": {"type": "string"},
-                    },
-                    "type": {"type": "string", "enum": COMMIT_TYPES},
-                    "scope": {"type": "string"},
-                    "subject": {"type": "string", "minLength": 3},
-                    "body": {"type": "string"},
-                },
-                "required": ["files", "type", "scope", "subject", "body"],
-                "additionalProperties": False,
-            },
-        }
-    },
-    "required": ["commits"],
-    "additionalProperties": False,
-}
 
 _PREFIX_RE = re.compile(
     r"^(feat|fix|refactor|perf|docs|test|ci|build|chore|style)(?:\([^)]*\))?:\s*",
@@ -198,12 +161,13 @@ def format_changes_prompt(
 
     manifest = "\n".join(manifest_lines)
     hint_block = f"\n\nAdditional user context: {hint.strip()}" if hint.strip() else ""
-    remaining_budget = max(2000, max_total_chars - len(manifest) - len(hint_block) - 128)
+    if len(manifest) + len(hint_block) >= max_total_chars - 64:
+        return (manifest + hint_block)[:max_total_chars]
 
-    patch_blocks: list[str] = []
-    per_file_floor = 160
-    count = max(1, len(sorted_entries))
-    for idx, entry in enumerate(sorted_entries):
+    remaining_budget = max_total_chars - len(manifest) - len(hint_block) - 64
+
+    raw_blocks: list[tuple[str, str]] = []
+    for entry in sorted_entries:
         path = entry["path"]
         status = entry.get("status", "M")
         is_binary = entry.get("binary", False)
@@ -212,17 +176,40 @@ def format_changes_prompt(
             block = f"{header}\n[binary file changed]"
         else:
             diff_body = truncate_diff(path, entry.get("diff", ""))
-            files_left = count - idx
-            max_for_this = max(
-                per_file_floor,
-                remaining_budget - (files_left - 1) * per_file_floor,
-            )
             block = f"{header}\n{diff_body}" if diff_body else header
-            if len(block) > max_for_this:
-                cut = max(len(header) + 1, max_for_this - 32)
-                block = block[:cut].rstrip("\n") + "\n[... diff truncated ...]"
-        patch_blocks.append(block)
-        remaining_budget = max(0, remaining_budget - len(block) - 2)
+        raw_blocks.append((header, block))
+
+    patch_blocks: list[str] = []
+    if sum(len(header) + 2 for header, _ in raw_blocks) > remaining_budget:
+        used = 0
+        for header, _ in raw_blocks:
+            cost = len(header) + 2
+            if used + cost > remaining_budget:
+                break
+            patch_blocks.append(header)
+            used += cost
+    else:
+        lo, hi = 0, MAX_FILE_DIFF_CHARS + 256
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            total_cost = sum(
+                min(len(block), max(len(header), mid)) + 2
+                for header, block in raw_blocks
+            )
+            if total_cost <= remaining_budget:
+                lo = mid
+            else:
+                hi = mid - 1
+        cap = lo
+        suffix = "\n[... diff truncated ...]"
+        for header, block in raw_blocks:
+            if len(block) > cap:
+                if cap >= len(header) + len(suffix) + 16:
+                    cut = cap - len(suffix)
+                    block = block[:cut].rstrip("\n") + suffix
+                else:
+                    block = header
+            patch_blocks.append(block)
 
     parts = [manifest]
     if patch_blocks:
@@ -344,48 +331,67 @@ def call_ollama_json(
     model: str,
     system_prompt: str,
     user_prompt: str,
-    schema: dict[str, Any],
+    *,
+    expect_grouped: bool = False,
     keep_alive: str = DEFAULT_KEEP_ALIVE,
     num_ctx: int = DEFAULT_NUM_CTX,
 ) -> dict[str, Any]:
     ensure_ollama_ready(host)
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "format": schema,
-        "stream": False,
-        "keep_alive": keep_alive,
-        "options": {
-            "temperature": 0.1,
-            "top_p": 0.9,
-            "num_ctx": num_ctx,
-        },
-    }
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        f"{host}/api/chat",
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            body = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        err_detail = exc.read().decode("utf-8", errors="replace").strip()
-        if exc.code == 404:
+    current_num_ctx = num_ctx
+    body = ""
+    for attempt in range(2):
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "format": "json",
+            "stream": False,
+            "keep_alive": keep_alive,
+            "options": {
+                "temperature": 0.1,
+                "top_p": 0.9,
+                "num_ctx": current_num_ctx,
+                "num_predict": DEFAULT_NUM_PREDICT,
+                "repeat_penalty": DEFAULT_REPEAT_PENALTY,
+            },
+        }
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"{host}/api/chat",
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as resp:
+                body = resp.read().decode("utf-8")
+            break
+        except urllib.error.HTTPError as exc:
+            err_detail = exc.read().decode("utf-8", errors="replace").strip()
+            if (
+                attempt == 0
+                and exc.code == 400
+                and "context" in err_detail.lower()
+                and current_num_ctx < 16384
+            ):
+                current_num_ctx = min(16384, current_num_ctx * 2)
+                continue
+            if exc.code == 404:
+                raise RuntimeError(
+                    f"Ollama model '{model}' not found at {host}. "
+                    f"Create or pull it first (server response: {err_detail})."
+                ) from exc
             raise RuntimeError(
-                f"Ollama model '{model}' not found at {host}. "
-                f"Create or pull it first (server response: {err_detail})."
+                f"Ollama request failed with HTTP {exc.code}: {err_detail}"
             ) from exc
-        raise RuntimeError(
-            f"Ollama request failed with HTTP {exc.code}: {err_detail}"
-        ) from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Ollama connection failed at {host}: {exc}") from exc
+        except TimeoutError as exc:
+            raise RuntimeError(
+                f"Ollama request timed out after {DEFAULT_TIMEOUT}s at {host}."
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Ollama connection failed at {host}: {exc}") from exc
 
     parsed = json.loads(body)
     content = parsed.get("message", {}).get("content", "").strip()
@@ -396,9 +402,14 @@ def call_ollama_json(
         content = re.sub(r"^```[a-zA-Z0-9_-]*\n?", "", content)
         content = re.sub(r"\n?```$", "", content).strip()
     try:
-        return json.loads(content)
+        parsed_obj = json.loads(content)
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"Model returned invalid JSON: {content[:300]}") from exc
+    if expect_grouped and isinstance(parsed_obj, list):
+        return {"commits": parsed_obj}
+    if not isinstance(parsed_obj, dict):
+        raise RuntimeError(f"Model returned non-object JSON: {content[:300]}")
+    return parsed_obj
 
 
 def run_git(
@@ -685,7 +696,7 @@ def run_mode_all(
         model=model,
         system_prompt=SYSTEM_PROMPT_ALL,
         user_prompt=user_prompt,
-        schema=SINGLE_COMMIT_SCHEMA,
+        expect_grouped=False,
         keep_alive=keep_alive,
     )
     header, body = normalize_commit_message(result)
@@ -719,7 +730,7 @@ def plan_grouped_commits(
             model=model,
             system_prompt=SYSTEM_PROMPT_ALL,
             user_prompt=format_changes_prompt(entries, hint=hint),
-            schema=SINGLE_COMMIT_SCHEMA,
+            expect_grouped=False,
             keep_alive=keep_alive,
         )
         return [
@@ -737,7 +748,7 @@ def plan_grouped_commits(
         model=model,
         system_prompt=SYSTEM_PROMPT_GROUPED,
         user_prompt=format_changes_prompt(entries, hint=hint),
-        schema=GROUPED_COMMITS_SCHEMA,
+        expect_grouped=True,
         keep_alive=keep_alive,
     )
     planned.extend(sanitize_groups(first_resp.get("commits", []), valid_paths, assigned))
@@ -753,7 +764,7 @@ def plan_grouped_commits(
                 model=model,
                 system_prompt=SYSTEM_PROMPT_ALL,
                 user_prompt=format_changes_prompt(rem_entries, hint=hint),
-                schema=SINGLE_COMMIT_SCHEMA,
+                expect_grouped=False,
                 keep_alive=keep_alive,
             )
             planned.append(
@@ -772,7 +783,7 @@ def plan_grouped_commits(
                 model=model,
                 system_prompt=SYSTEM_PROMPT_GROUPED,
                 user_prompt=format_changes_prompt(rem_entries, hint=hint),
-                schema=GROUPED_COMMITS_SCHEMA,
+                expect_grouped=True,
                 keep_alive=keep_alive,
             )
             planned.extend(
@@ -788,7 +799,7 @@ def plan_grouped_commits(
             model=model,
             system_prompt=SYSTEM_PROMPT_ALL,
             user_prompt=format_changes_prompt(rem_entries, hint=hint),
-            schema=SINGLE_COMMIT_SCHEMA,
+            expect_grouped=False,
             keep_alive=keep_alive,
         )
         planned.append(

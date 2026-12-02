@@ -16,7 +16,7 @@ CLI_SCRIPT = Path(__file__).resolve().parents[1] / "modules/core/git-commit.py"
 
 
 class MockOllamaServer:
-    def __init__(self, responses: list[dict]) -> None:
+    def __init__(self, responses: list[dict | tuple[int, dict]]) -> None:
         self.responses = list(responses)
         self.requests: list[dict] = []
         parent = self
@@ -46,6 +46,15 @@ class MockOllamaServer:
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
                 parent.requests.append(payload)
                 resp_obj = parent.responses.pop(0) if parent.responses else {}
+                if isinstance(resp_obj, tuple):
+                    status_code, err_payload = resp_obj
+                    body = json.dumps(err_payload).encode("utf-8")
+                    self.send_response(status_code)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 body = json.dumps(
                     {"message": {"role": "assistant", "content": json.dumps(resp_obj)}}
                 ).encode("utf-8")
@@ -298,6 +307,111 @@ class GitCommitCliTest(unittest.TestCase):
             user_msg = server.requests[0]["messages"][1]["content"]
             self.assertNotIn("(binary)", user_msg)
             self.assertIn("def check(s):", user_msg)
+
+    def test_ollama_request_uses_json_format_bounded_ctx_and_predict_guardrails(
+        self,
+    ) -> None:
+        (self.repo / "a.py").write_text("a = 1\n")
+        (self.repo / "b.md").write_text("# Doc\n")
+        reply = {
+            "commits": [
+                {
+                    "files": ["a.py"],
+                    "type": "feat",
+                    "scope": "",
+                    "subject": "add a",
+                    "body": "",
+                },
+                {
+                    "files": ["b.md"],
+                    "type": "docs",
+                    "scope": "",
+                    "subject": "add b",
+                    "body": "",
+                },
+            ]
+        }
+        with MockOllamaServer([reply]) as server:
+            res = self.run_cli(
+                "--mode",
+                "grouped",
+                "--repo",
+                str(self.repo),
+                "--host",
+                server.url,
+                "--dry-run",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(len(server.requests), 1)
+            req = server.requests[0]
+            self.assertEqual(req["format"], "json")
+            self.assertEqual(req["options"]["num_ctx"], 6144)
+            self.assertEqual(req["options"]["num_predict"], 1024)
+            self.assertEqual(req["options"]["repeat_penalty"], 1.05)
+
+    def test_format_changes_prompt_allocates_fair_budget_to_late_alphabetical_files(
+        self,
+    ) -> None:
+        for i in range(1, 11):
+            lines = [f"value_{i}_{j} = '{'x' * 22}'\n" for j in range(100)]
+            (self.repo / f"a_{i:02d}.py").write_text("".join(lines))
+        z_lines = [f"pad_{j} = '{'y' * 20}'\n" for j in range(9)]
+        z_lines.append("UNIQUE_LATE_FILE_DIFF_MARKER = 42\n")
+        z_lines.extend(["after_1 = 1\n", "after_2 = 2\n"])
+        (self.repo / "z_tail.py").write_text("".join(z_lines))
+
+        reply = {
+            "type": "feat",
+            "scope": "",
+            "subject": "add sample files",
+            "body": "",
+        }
+        with MockOllamaServer([reply]) as server:
+            res = self.run_cli(
+                "--mode",
+                "all",
+                "--repo",
+                str(self.repo),
+                "--host",
+                server.url,
+                "--dry-run",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            user_msg = server.requests[0]["messages"][1]["content"]
+            self.assertLessEqual(len(user_msg), 14000)
+            self.assertIn("UNIQUE_LATE_FILE_DIFF_MARKER = 42", user_msg)
+
+    def test_context_overflow_400_retries_with_larger_num_ctx(self) -> None:
+        (self.repo / "main.py").write_text("print('hi')\n")
+        overflow_err = (
+            400,
+            {
+                "error": (
+                    "request (6200 tokens) exceeds the available context size "
+                    "(6144 tokens)"
+                )
+            },
+        )
+        reply = {
+            "type": "feat",
+            "scope": "",
+            "subject": "add main entry point",
+            "body": "",
+        }
+        with MockOllamaServer([overflow_err, reply]) as server:
+            res = self.run_cli(
+                "--mode",
+                "all",
+                "--repo",
+                str(self.repo),
+                "--host",
+                server.url,
+                "--dry-run",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(len(server.requests), 2)
+            self.assertEqual(server.requests[0]["options"]["num_ctx"], 6144)
+            self.assertEqual(server.requests[1]["options"]["num_ctx"], 12288)
 
 
 if __name__ == "__main__":

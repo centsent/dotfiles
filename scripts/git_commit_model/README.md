@@ -7,7 +7,7 @@ This directory contains the reproducible Google Colab fine-tuning, evaluation, a
 ### Target Workstation Constraints
 - **GPU**: NVIDIA GeForce RTX 3070 (8 GiB VRAM; ~2.4 GiB occupied during normal Hyprland + Firefox + terminal desktop usage, leaving **~5.6 GiB free VRAM**).
 - **Local Runtime**: Ollama `0.35.1` (CUDA enabled on Gentoo; Homebrew `ollama` on macOS).
-- **Workload**: Two structured JSON generation tasks over `git status` + unified diffs (`num_ctx = 16384`):
+- **Workload**: Two structured JSON generation tasks over `git status` + unified diffs (`num_ctx = 6144`):
   1. `aic` (`--mode all`): Single concise Conventional Commit JSON (`type`, `scope`, `subject`, `body`).
   2. `aim` (`--mode grouped`): Partition uncommitted working-tree files into ordered atomic Conventional Commits (`commits[]` with exact `files`, `type`, `scope`, `subject`, `body`).
 
@@ -46,7 +46,7 @@ Full machine-readable report: [eval_metrics.json](eval_metrics.json).
 | `grouped` Pairwise Grouping F1 | 0.3346 | **0.6073** | **+0.2727** |
 | Unconstrained JSON / Schema Valid Rate | 73.3% | **83.3%** | **+10.0%** |
 
-At runtime, Ollama's grammar-constrained `format` JSON schema enforces 100% syntactic/schema validity, and `git-commit.py` adds deterministic path validation + completeness recovery so every changed file is guaranteed to be committed cleanly.
+At runtime, Ollama's `format: "json"` grammar enforces 100% syntactic JSON validity while preserving the fine-tuned causal key order (`files -> type -> scope -> subject -> body`) without alphabetical schema reordering, and `git-commit.py` adds deterministic normalization, path validation, and completeness recovery so every changed file is guaranteed to be committed cleanly.
 
 ## 4. Reproducing & Importing Locally
 
@@ -59,15 +59,15 @@ $COLAB ssh -s dotfiles-commit-ft -- 'uv pip install --system --upgrade torchao' 
 $COLAB exec -s dotfiles-commit-ft --timeout 900 -f scripts/git_commit_model/build_dataset.py
 $COLAB exec -s dotfiles-commit-ft --timeout 900 -f scripts/git_commit_model/train_and_eval.py
 $COLAB exec -s dotfiles-commit-ft --timeout 900 -f scripts/git_commit_model/quantize_gguf.py
+mkdir -p ~/.local/share/models/gguf/dotfiles-git-commit
 $COLAB download -s dotfiles-commit-ft /content/dotfiles-git-commit-q4_k_m.gguf \
-  /mnt/fluxo-nas/local/gentty/models/gguf/dotfiles-git-commit/dotfiles-git-commit-q4_k_m.gguf
+  ~/.local/share/models/gguf/dotfiles-git-commit/dotfiles-git-commit-q4_k_m.gguf
 $COLAB stop -s dotfiles-commit-ft
 ```
 
 ### Register in Local Ollama (`127.0.0.1:11434`)
 ```bash
-cp scripts/git_commit_model/Modelfile /mnt/fluxo-nas/local/gentty/models/gguf/dotfiles-git-commit/Modelfile
 OLLAMA_HOST=127.0.0.1:11434 ollama create dotfiles-git-commit:q4_k_m \
-  -f /mnt/fluxo-nas/local/gentty/models/gguf/dotfiles-git-commit/Modelfile
+  -f scripts/git_commit_model/Modelfile
 OLLAMA_HOST=127.0.0.1:11434 ollama cp dotfiles-git-commit:q4_k_m dotfiles-git-commit:latest
 ```

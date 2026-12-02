@@ -1,13 +1,14 @@
 # Ollama Modelfile template for the fine-tuned Qwen3-4B-Instruct-2507 git commit model.
-# Replace FROM with the local path to dotfiles-git-commit-q4_k_m.gguf before running:
-#   OLLAMA_HOST=127.0.0.1:11434 ollama create dotfiles-git-commit:q4_k_m -f Modelfile
+# Place dotfiles-git-commit-q4_k_m.gguf under ~/.local/share/models/gguf/dotfiles-git-commit/ (or adjust FROM), then run:
+#   OLLAMA_HOST=127.0.0.1:11434 ollama create dotfiles-git-commit:q4_k_m -f scripts/git_commit_model/Modelfile
 #   OLLAMA_HOST=127.0.0.1:11434 ollama cp dotfiles-git-commit:q4_k_m dotfiles-git-commit:latest
 
-FROM /mnt/fluxo-nas/local/gentty/models/gguf/dotfiles-git-commit/dotfiles-git-commit-q4_k_m.gguf
+FROM ~/.local/share/models/gguf/dotfiles-git-commit/dotfiles-git-commit-q4_k_m.gguf
 
 PARAMETER temperature 0.1
 PARAMETER top_p 0.9
-PARAMETER num_ctx 16384
+PARAMETER num_ctx 6144
+PARAMETER repeat_penalty 1.05
 PARAMETER stop "<|im_start|>"
 PARAMETER stop "<|im_end|>"
 PARAMETER stop "<|endoftext|>"
