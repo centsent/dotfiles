@@ -4,48 +4,229 @@
   ansible.builtin.file:
     path: "{{ portage_distdir }}"
     state: directory
-    owner: portage
-    group: portage
-    mode: '2775'
+    owner: "{{ 'portage' if portage_etc_dir == '/etc/portage' else omit }}"
+    group: "{{ 'portage' if portage_etc_dir == '/etc/portage' else omit }}"
+    mode: "{{ '2775' if portage_etc_dir == '/etc/portage' else '0755' }}"
+
+- name: Ensure Portage configuration directories exist
+  become: true
+  ansible.builtin.file:
+    path: "{{ portage_etc_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ 'root' if portage_etc_dir == '/etc/portage' else omit }}"
+    group: "{{ 'root' if portage_etc_dir == '/etc/portage' else omit }}"
+    mode: '0755'
+  loop:
+    - package.use
+    - package.accept_keywords
+    - package.mask
+    - binrepos.conf
+    - repos.conf
+    - env
+    - package.env
+
+- name: Find stale Portage backup and duplicate files
+  become: true
+  ansible.builtin.find:
+    paths: "{{ portage_etc_dir }}/{{ item.dir }}"
+    patterns: "{{ item.patterns }}"
+    file_type: any
+  loop:
+    - dir: package.use
+      patterns:
+        - '*.dist_*'
+        - '*~'
+        - '00cpu-flags'
+    - dir: package.accept_keywords
+      patterns:
+        - '*.dist_*'
+        - '*~'
+    - dir: package.mask
+      patterns:
+        - '*.dist_*'
+        - '*~'
+        - 'ell'
+    - dir: repos.conf
+      patterns:
+        - '*.dist_*'
+        - '*~'
+  loop_control:
+    label: "{{ item.dir }}"
+  register: portage_stale_files
+
+- name: Remove stale Portage backup and duplicate files
+  become: true
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{
+      portage_stale_files.results
+      | map(attribute='files')
+      | flatten
+      | map(attribute='path')
+      | list
+    }}
 
 - name: Configure portage files from templates
   become: true
   ansible.builtin.template:
     src: "{{ item.src }}"
-    dest: "{{ item.dest }}"
-    owner: root
-    group: root
+    dest: "{{ portage_etc_dir }}/{{ item.dest }}"
+    owner: "{{ 'root' if portage_etc_dir == '/etc/portage' else omit }}"
+    group: "{{ 'root' if portage_etc_dir == '/etc/portage' else omit }}"
     mode: '0644'
   loop:
     - src: make.conf.j2
-      dest: /etc/portage/make.conf
+      dest: make.conf
     - src: package.license.j2
-      dest: /etc/portage/package.license
+      dest: package.license
     - src: package.use/sys.j2
-      dest: /etc/portage/package.use/sys
+      dest: package.use/sys
     - src: package.use/cli.j2
-      dest: /etc/portage/package.use/cli
+      dest: package.use/cli
     - src: package.use/gui.j2
-      dest: /etc/portage/package.use/gui
+      dest: package.use/gui
     - src: package.accept_keywords/sys.j2
-      dest: /etc/portage/package.accept_keywords/sys
+      dest: package.accept_keywords/sys
     - src: package.accept_keywords/cli.j2
-      dest: /etc/portage/package.accept_keywords/cli
+      dest: package.accept_keywords/cli
     - src: package.accept_keywords/gui.j2
-      dest: /etc/portage/package.accept_keywords/gui
+      dest: package.accept_keywords/gui
     - src: package.unmask.j2
-      dest: /etc/portage/package.unmask
+      dest: package.unmask
+    - src: binrepos.conf/gentoobinhost.conf.j2
+      dest: binrepos.conf/gentoobinhost.conf
+    - src: env/notmpfs.conf.j2
+      dest: env/notmpfs.conf
+    - src: package.env/notmpfs.j2
+      dest: package.env/notmpfs
   loop_control:
-    label: "{{ item.dest }}"
+    label: "{{ portage_etc_dir }}/{{ item.dest }}"
 
 # Only a change to the repository definition warrants re-syncing the tree.
 # USE flags, keywords and licences are evaluated at emerge time, so syncing on
 # every edit to those just meant a full tree pull for a one-line USE change.
-- name: Replace gentoo keyserver with ubuntu keyserver
+- name: Configure main Gentoo repository from template
   become: true
-  ansible.builtin.replace:
-    path: /etc/portage/repos.conf/gentoo.conf
-    regexp: 'hkps://keys\.gentoo\.org'
-    replace: 'hkps://keyserver.ubuntu.com'
+  ansible.builtin.template:
+    src: repos.conf/gentoo.conf.j2
+    dest: "{{ portage_etc_dir }}/repos.conf/gentoo.conf"
+    owner: "{{ 'root' if portage_etc_dir == '/etc/portage' else omit }}"
+    group: "{{ 'root' if portage_etc_dir == '/etc/portage' else omit }}"
+    mode: '0644'
   notify:
     - sync portage tree
+
+- name: Migrate main Gentoo repository from rsync to git
+  become: true
+  when: portage_migrate_rsync_to_git | bool
+  block:
+    - name: Check main Portage repository directory
+      ansible.builtin.stat:
+        path: "{{ portage_main_repo_location }}"
+      register: portage_repo_dir_stat
+
+    - name: Check if main Portage repository already uses git
+      ansible.builtin.stat:
+        path: "{{ portage_main_repo_location }}/.git"
+      register: portage_repo_git_stat
+
+    - name: Clone shallow git mirror and swap atomically
+      when:
+        - portage_repo_dir_stat.stat.isdir | default(false)
+        - not (portage_repo_git_stat.stat.exists | default(false))
+      block:
+        - name: Remove stale git staging directory
+          ansible.builtin.file:
+            path: "{{ portage_main_repo_location }}.git-staging"
+            state: absent
+
+        # One-time shallow seed of the rolling Portage repository; future updates use emerge --sync.
+        - name: Clone shallow Gentoo repository into staging directory  # noqa: latest[git]
+          ansible.builtin.git:
+            repo: "{{ portage_main_repo_sync_uri }}"
+            dest: "{{ portage_main_repo_location }}.git-staging"
+            depth: 1
+            single_branch: true
+
+        - name: Remove stale rsync backup directory
+          ansible.builtin.file:
+            path: "{{ portage_main_repo_location }}.rsync-backup"
+            state: absent
+
+        - name: Move existing rsync repository to backup
+          ansible.builtin.command:
+            argv:
+              - mv
+              - "{{ portage_main_repo_location }}"
+              - "{{ portage_main_repo_location }}.rsync-backup"
+          changed_when: true
+
+        - name: Activate cloned git repository
+          ansible.builtin.command:
+            argv:
+              - mv
+              - "{{ portage_main_repo_location }}.git-staging"
+              - "{{ portage_main_repo_location }}"
+          changed_when: true
+
+        - name: Remove migrated rsync backup directory
+          ansible.builtin.file:
+            path: "{{ portage_main_repo_location }}.rsync-backup"
+            state: absent
+      rescue:
+        - name: Check rsync backup directory during rollback
+          ansible.builtin.stat:
+            path: "{{ portage_main_repo_location }}.rsync-backup"
+          register: portage_rsync_backup_stat
+
+        - name: Check main repository path during rollback
+          ansible.builtin.stat:
+            path: "{{ portage_main_repo_location }}"
+          register: portage_repo_rollback_stat
+
+        - name: Restore rsync repository on migration failure
+          ansible.builtin.command:
+            argv:
+              - mv
+              - "{{ portage_main_repo_location }}.rsync-backup"
+              - "{{ portage_main_repo_location }}"
+          changed_when: true
+          when:
+            - portage_rsync_backup_stat.stat.exists | default(false)
+            - not (portage_repo_rollback_stat.stat.exists | default(false))
+
+        - name: Fail after restoring rsync repository
+          ansible.builtin.fail:
+            msg: "Failed to migrate {{ portage_main_repo_location }} from rsync to git."
+
+- name: Configure Portage tmpfs build directory and disk fallback
+  become: true
+  when: portage_manage_tmpdir_tmpfs | bool
+  block:
+    - name: Ensure Portage disk fallback build directory exists
+      ansible.builtin.file:
+        path: "{{ portage_notmpfs_dir }}"
+        state: directory
+        owner: portage
+        group: portage
+        mode: '2775'
+
+    - name: Ensure Portage tmpfs mount point exists
+      ansible.builtin.file:
+        path: "{{ portage_tmpdir_mount }}"
+        state: directory
+        owner: portage
+        group: portage
+        mode: '0775'
+
+    - name: Mount Portage tmpfs build directory
+      ansible.posix.mount:
+        path: "{{ portage_tmpdir_mount }}"
+        src: tmpfs
+        fstype: tmpfs
+        opts: "size={{ portage_tmpdir_size }},mode=0775,uid=portage,gid=portage,nosuid,nodev,noatime"
+        dump: '0'
+        passno: '0'
+        state: mounted

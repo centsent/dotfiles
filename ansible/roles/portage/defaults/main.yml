@@ -1,2 +1,19 @@
 ---
+portage_etc_dir: /etc/portage
 portage_distdir: /var/cache/distfiles
+portage_depclean: true
+portage_tmpdir_mount: /var/tmp/portage
+portage_tmpdir_size: 32G
+portage_notmpfs_dir: /var/tmp/notmpfs
+portage_manage_tmpdir_tmpfs: true
+portage_main_repo_location: /var/db/repos/gentoo
+portage_main_repo_sync_uri: https://github.com/gentoo-mirror/gentoo.git
+portage_migrate_rsync_to_git: true
+portage_binhost_uri: https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64-v3
+portage_mirrors: >-
+  https://free.nchc.org.tw/gentoo
+  https://ftp.jaist.ac.jp/pub/Linux/Gentoo
+  https://distfiles.gentoo.org
+portage_niceness: 15
+portage_ionice_command: 'ionice -c 3 -p \${PID}'
+portage_compress: zstd

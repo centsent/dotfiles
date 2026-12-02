@@ -11,7 +11,44 @@
 - name: Install all packages
   ansible.builtin.include_tasks: install_packages.yml
 
+- name: Upgrade @world packages and reconcile changed dependencies
+  become: true
+  community.general.portage:
+    package: '@world'
+    update: true
+    deep: true
+    changed_use: true
+    changed_deps: true
+    withbdeps: true
+    verbose: true
+  when: "'portage_upgrade' in ansible_run_tags"
+  tags:
+    - portage_upgrade
+    - never
+
 - name: Remove unneeded packages
   become: true
   community.general.portage:
     depclean: true
+  when: portage_depclean | default(true) | bool
+  register: portage_depclean_result
+  failed_when: >-
+    (portage_depclean_result.rc | default(0)) != 0 and
+    'Dependencies could not be completely resolved'
+    not in (portage_depclean_result.stderr | default(''))
+  tags:
+    - portage
+    - portage_upgrade
+
+- name: Warn when depclean is deferred pending a @world update
+  ansible.builtin.debug:
+    msg: >-
+      Portage deferred depclean because installed packages have pending
+      dependency updates. Run `make portage_upgrade` (or
+      `sudo emerge -uDU --changed-deps @world`) to resolve them.
+  when:
+    - portage_depclean_result is defined
+    - (portage_depclean_result.rc | default(0)) != 0
+  tags:
+    - portage
+    - portage_upgrade
