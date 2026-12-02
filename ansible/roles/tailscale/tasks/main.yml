@@ -1,0 +1,294 @@
+---
+- name: Ensure Tailscale network configuration directories exist
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0755'
+  loop:
+    - "{{ tailscale_etc_dir }}/default"
+    - "{{ tailscale_etc_dir }}/modules-load.d"
+    - "{{ tailscale_etc_dir }}/modprobe.d"
+    - "{{ tailscale_etc_dir }}/sysctl.d"
+    - "{{ tailscale_etc_dir }}/systemd/system"
+    - "{{ tailscale_etc_dir }}/systemd/system/tailscaled.service.d"
+    - "{{ tailscale_etc_dir }}/udev/rules.d"
+    - "{{ tailscale_usr_local_dir }}/libexec"
+
+- name: Configure kernel modules required for Tailscale network tuning
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.template:
+    src: 90-tailscale-network-modules.conf.j2
+    dest: "{{ tailscale_etc_dir }}/modules-load.d/90-tailscale-network.conf"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0644'
+
+- name: Configure sysctl tuning for Tailscale throughput and latency
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.template:
+    src: 90-tailscale-network.conf.j2
+    dest: "{{ tailscale_etc_dir }}/sysctl.d/90-tailscale-network.conf"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0644'
+  register: tailscale_sysctl_cfg
+
+- name: Configure tailscaled daemon defaults
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.template:
+    src: tailscaled.default.j2
+    dest: "{{ tailscale_etc_dir }}/default/tailscaled"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0644'
+  register: tailscale_default_cfg
+
+- name: Configure tailscaled systemd ordering drop-in
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.template:
+    src: tailscaled-override.conf.j2
+    dest: "{{ tailscale_etc_dir }}/systemd/system/tailscaled.service.d/10-network-tuning.conf"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0644'
+  register: tailscale_override_cfg
+
+- name: Install Tailscale NIC UDP GRO and wireless tuning helper
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.copy:
+    src: tailscale-nic-tuning.py
+    dest: "{{ tailscale_usr_local_dir }}/libexec/tailscale-nic-tuning"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0755'
+
+- name: Install Tailscale NIC tuning systemd oneshot service
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.template:
+    src: tailscale-nic-tuning.service.j2
+    dest: "{{ tailscale_etc_dir }}/systemd/system/tailscale-nic-tuning.service"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0644'
+
+- name: Install Tailscale NIC tuning udev rule
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.template:
+    src: 90-tailscale-nic-tuning.rules.j2
+    dest: "{{ tailscale_etc_dir }}/udev/rules.d/90-tailscale-nic-tuning.rules"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0644'
+  register: tailscale_udev_cfg
+
+- name: Configure MediaTek MT7921 modprobe latency parameters
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.template:
+    src: mt7921e.conf.j2
+    dest: "{{ tailscale_etc_dir }}/modprobe.d/mt7921e.conf"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0644'
+  when: tailscale_manage_mt7921_modprobe | bool
+
+- name: Check whether dhcpcd.conf exists
+  ansible.builtin.stat:
+    path: "{{ tailscale_etc_dir }}/dhcpcd.conf"
+  register: tailscale_dhcpcd_stat
+
+- name: Prevent dhcpcd from clobbering wireless, dae, and Tailscale interfaces
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.blockinfile:
+    path: "{{ tailscale_etc_dir }}/dhcpcd.conf"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK (tailscale)"
+    block: |
+      denyinterfaces {{ tailscale_dhcpcd_denyinterfaces }}
+      noipv4ll
+  when: tailscale_dhcpcd_stat.stat.exists
+  register: tailscale_dhcpcd_cfg
+
+- name: Check whether iwd configuration directory exists
+  ansible.builtin.stat:
+    path: "{{ tailscale_etc_dir }}/iwd"
+  register: tailscale_iwd_dir
+
+- name: Ensure iwd configuration directory exists
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.file:
+    path: "{{ tailscale_etc_dir }}/iwd"
+    state: directory
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0755'
+  when:
+    - tailscale_manage_iwd | bool
+    - not (tailscale_apply_live | bool) or tailscale_iwd_dir.stat.exists
+
+- name: Configure iwd for 5GHz preference and low-latency Wi-Fi
+  become: "{{ tailscale_apply_live | bool }}"
+  ansible.builtin.template:
+    src: iwd-main.conf.j2
+    dest: "{{ tailscale_etc_dir }}/iwd/main.conf"
+    owner: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (tailscale_apply_live | bool) else omit }}"
+    mode: '0644'
+  when:
+    - tailscale_manage_iwd | bool
+    - not (tailscale_apply_live | bool) or tailscale_iwd_dir.stat.exists
+  register: tailscale_iwd_cfg
+
+- name: Apply live Tailscale kernel, NIC, wireless, and daemon tuning
+  become: true
+  when: tailscale_apply_live | bool
+  block:
+    - name: Load kernel modules required for BBR and FQ pacing
+      community.general.modprobe:
+        name: "{{ item }}"
+        state: present
+      loop: "{{ tailscale_kernel_modules }}"
+      when: not ansible_check_mode
+
+    - name: Reload sysctl settings
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - --system
+      changed_when: true
+      when:
+        - tailscale_sysctl_cfg is changed
+        - not ansible_check_mode
+
+    - name: Gather systemd service facts
+      ansible.builtin.service_facts:
+
+    - name: Restart dhcpcd so it releases wireless, dae, and Tailscale interfaces
+      ansible.builtin.systemd:
+        name: dhcpcd.service
+        state: restarted
+      when:
+        - tailscale_dhcpcd_cfg is defined
+        - tailscale_dhcpcd_cfg is changed
+        - "'dhcpcd.service' in ansible_facts['services']"
+        - ansible_facts['services']['dhcpcd.service']['state'] == 'running'
+        - not ansible_check_mode
+
+    - name: Remove stale IPv4LL 169.254.0.0/16 addresses from wireless and dae interfaces
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json, re, subprocess
+            out = subprocess.check_output(["ip", "-j", "-4", "addr", "show"], text=True)
+            changed = False
+            for iface in json.loads(out):
+                name = iface.get("ifname", "")
+                if not re.match(r"^(wlan|wl|dae)", name):
+                    continue
+                for info in iface.get("addr_info", []):
+                    local = info.get("local", "")
+                    prefix = info.get("prefixlen", 16)
+                    if local.startswith("169.254."):
+                        subprocess.check_call(["ip", "addr", "del", f"{local}/{prefix}", "dev", name])
+                        changed = True
+            print("CHANGED" if changed else "UNCHANGED")
+      register: tailscale_ipv4ll_cleanup
+      changed_when: "tailscale_ipv4ll_cleanup.stdout | trim == 'CHANGED'"
+      when: not ansible_check_mode
+
+    - name: Restart iwd to apply 5GHz ranking, DNS registration, and power-save disable
+      ansible.builtin.systemd:
+        name: iwd.service
+        state: restarted
+      when:
+        - tailscale_iwd_cfg is defined
+        - tailscale_iwd_cfg is changed
+        - "'iwd.service' in ansible_facts['services']"
+        - ansible_facts['services']['iwd.service']['state'] == 'running'
+        - not ansible_check_mode
+
+    - name: Wait for default IPv4 route after iwd restart
+      ansible.builtin.command:
+        argv:
+          - ip
+          - -4
+          - route
+          - show
+          - default
+      register: tailscale_default_route
+      changed_when: false
+      retries: 20
+      delay: 1
+      until: tailscale_default_route.stdout | trim | length > 0
+      when:
+        - tailscale_iwd_cfg is defined
+        - tailscale_iwd_cfg is changed
+        - "'iwd.service' in ansible_facts['services']"
+        - ansible_facts['services']['iwd.service']['state'] == 'running'
+        - not ansible_check_mode
+
+    - name: Apply Tailscale NIC UDP GRO and wireless runtime-PM tuning
+      ansible.builtin.command:
+        argv:
+          - "{{ tailscale_usr_local_dir }}/libexec/tailscale-nic-tuning"
+      register: tailscale_nic_run
+      changed_when: >-
+        tailscale_nic_run.stdout_lines
+        | select('match', '^CHANGED:')
+        | list
+        | length > 0
+      when: not ansible_check_mode
+
+    - name: Reload udev rules for NIC hotplug tuning
+      ansible.builtin.command:
+        argv:
+          - udevadm
+          - control
+          - --reload-rules
+      changed_when: true
+      when:
+        - tailscale_udev_cfg is changed
+        - not ansible_check_mode
+
+    - name: Enable Tailscale NIC tuning boot service
+      ansible.builtin.systemd:
+        name: tailscale-nic-tuning.service
+        enabled: true
+        daemon_reload: true
+
+    - name: Ensure tailscaled service is enabled and running
+      ansible.builtin.systemd:
+        name: "{{ tailscale_service_name }}.service"
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Restart tailscaled to apply listen port and unit ordering
+      ansible.builtin.systemd:
+        name: "{{ tailscale_service_name }}.service"
+        state: restarted
+        daemon_reload: true
+      when:
+        - tailscale_default_cfg is changed or tailscale_override_cfg is changed
+        - not ansible_check_mode
+
+    - name: Wait for tailscaled to reach Running state
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json, subprocess, sys
+            data = json.loads(subprocess.check_output(["tailscale", "status", "--json"], text=True))
+            sys.exit(0 if data.get("BackendState") == "Running" else 1)
+      register: tailscale_ready
+      changed_when: false
+      retries: 15
+      delay: 1
+      until: tailscale_ready.rc == 0
+      when:
+        - tailscale_default_cfg is changed or tailscale_override_cfg is changed
+        - not ansible_check_mode

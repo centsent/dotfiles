@@ -1,0 +1,2 @@
+# Managed by Ansible (tailscale role)
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wlan*|wl*|en*|eth*", RUN+="{{ tailscale_usr_local_dir }}/libexec/tailscale-nic-tuning %k"

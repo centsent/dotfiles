@@ -6,6 +6,8 @@ dependencies:
     tags: portage
   - role: system_tuning
     tags: system_tuning
+  - role: tailscale
+    tags: tailscale
   # After portage: the flatpak binary itself comes from sys-apps/flatpak.
   - role: flatpak
     tags: flatpak

@@ -1,0 +1,17 @@
+# Managed by Ansible (tailscale role)
+[General]
+EnableNetworkConfiguration=true
+AddressRandomization=disabled
+AddressRandomizationRange=full
+
+[Network]
+NameResolvingService=systemd
+EnableIPv6=true
+
+[Rank]
+BandModifier2_4GHz={{ tailscale_iwd_band_2_4ghz }}
+BandModifier5GHz={{ tailscale_iwd_band_5ghz }}
+BandModifier6GHz={{ tailscale_iwd_band_6ghz }}
+
+[DriverQuirks]
+PowerSaveDisable={{ tailscale_iwd_power_save_disable }}

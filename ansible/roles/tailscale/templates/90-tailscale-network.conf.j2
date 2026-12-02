@@ -1,0 +1,4 @@
+# Managed by Ansible (tailscale role)
+{% for key, value in tailscale_sysctls | dictsort %}
+{{ key }} = {{ value }}
+{% endfor %}

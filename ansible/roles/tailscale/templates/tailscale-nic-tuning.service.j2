@@ -1,0 +1,13 @@
+# Managed by Ansible (tailscale role)
+[Unit]
+Description=Apply Tailscale UDP GRO and wireless power-management NIC tuning
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ tailscale_usr_local_dir }}/libexec/tailscale-nic-tuning
+
+[Install]
+WantedBy=multi-user.target
