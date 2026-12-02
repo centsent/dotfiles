@@ -7,8 +7,10 @@
 # kitty/ — see keybinds.conf.
 #
 # Everything here is checked against `ghostty +show-config --default --docs`
-# for 1.1.x; `ghostty +validate-config` will catch anything that drifts.
+# for 1.3.1; `ghostty +validate-config` will catch anything that drifts.
 
+# Load the palette first so machine-local overrides below take precedence.
+config-file = mocha.conf
 config-file = keybinds.conf
 # Machine-local overrides. The leading ? makes it optional, and
 # ~/.config/ghostty is a real directory of symlinks (home.file recursive), so
@@ -16,11 +18,8 @@ config-file = keybinds.conf
 config-file = ?local.conf
 
 # ----------------------------------------------------------------- Theme
-# Ships with Ghostty (`ghostty +list-themes`), so unlike alacritty and kitty
-# there is no palette file to keep in sync here. This used to be Tokyonight,
-# which quietly broke the "all three terminals look the same" rule the
-# comments in all three files claim.
-theme = catppuccin-mocha
+# The palette lives in mocha.conf, matching alacritty and kitty. Gentoo's
+# Ghostty package omits theme files, so a named system theme is not portable.
 
 # Mocha's overlay0. The divider is the only thing separating two splits, so
 # it has to read against both the background and the padding.
