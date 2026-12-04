@@ -199,6 +199,27 @@ class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
         )
         mock_agy.chmod(0o755)
 
+        mock_claude = self.mock_bin / "claude"
+        mock_claude.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "with open(os.environ['AGENT_TEST_CALLS'], 'a') as f:\n"
+            "    f.write(json.dumps({'tool': 'claude', 'args': sys.argv[1:]}) + '\\n')\n"
+            "sys.exit(0)\n"
+        )
+        mock_claude.chmod(0o755)
+
+        mock_magpie = self.mock_bin / "magpie"
+        mock_magpie.write_text(
+            f"#!{sys.executable}\n"
+            "import os\n"
+            "if os.environ.get('MOCK_MAGPIE_REMOTE') == '1':\n"
+            "    print('  hub/group/claude-fable  claude-fable')\n"
+            "else:\n"
+            "    print('  group/claude-fable  claude-fable')\n"
+        )
+        mock_magpie.chmod(0o755)
+
         self.env = {
             **os.environ,
             "PATH": str(self.mock_bin) + os.pathsep + os.environ["PATH"],
@@ -270,6 +291,33 @@ class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
                 calls = self.read_calls()
                 self.assertEqual(len(calls), 1, calls)
                 self.assertEqual(calls[0]["tool"], "agy")
+
+    def test_interactive_pty_claude_fable_and_fabel_aliases(self):
+        for cmd in ("claude-fable", "claude-fabel", "claudefable"):
+            with self.subTest(cmd=cmd):
+                if self.calls.exists():
+                    self.calls.unlink()
+                rc = self.run_in_pty(cmd)
+                self.assertEqual(rc, 0)
+                calls = self.read_calls()
+                run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
+                self.assertEqual(
+                    run_call["args"][-4:],
+                    ["claude", "--model", "group/claude-fable", "--dangerously-skip-permissions"],
+                )
+                self.assertEqual(calls[-1], {"tool": "hc", "args": ["attach", "t42"]})
+
+        # Remote Magpie exposing hub/group/claude-fable auto-selects hub/group/claude-fable.
+        if self.calls.exists():
+            self.calls.unlink()
+        rc = self.run_in_pty("claude-fabel", extra_env={"MOCK_MAGPIE_REMOTE": "1"})
+        self.assertEqual(rc, 0)
+        calls = self.read_calls()
+        run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
+        self.assertEqual(
+            run_call["args"][-4:],
+            ["claude", "--model", "hub/group/claude-fable", "--dangerously-skip-permissions"],
+        )
 
 
 if __name__ == "__main__":

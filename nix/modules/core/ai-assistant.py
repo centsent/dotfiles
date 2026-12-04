@@ -29,8 +29,21 @@ LOGGER = logging.getLogger("ai-assistant")
 # is also required so unauthorized users are strictly blocked before any action executes.
 HARDCODED_ALLOWED_USER_IDS: frozenset[int] = frozenset()
 
-SUPPORTED_AGENTS: tuple[str, ...] = ("claude", "agy", "gemini", "codex", "http")
-CODING_AGENTS: tuple[str, ...] = ("claude", "agy", "gemini", "codex")
+SUPPORTED_AGENTS: tuple[str, ...] = ("claude", "claude-fable", "agy", "gemini", "codex", "http")
+CODING_AGENTS: tuple[str, ...] = ("claude", "claude-fable", "agy", "gemini", "codex")
+FABLE_AGENT_ALIASES: tuple[str, ...] = (
+    "claude-fable",
+    "claude-fabel",
+    "claudefable",
+    "claudefabel",
+    "claude_fable",
+    "claude_fabel",
+    "fable",
+)
+FAILOVER_CHAINS: dict[str, tuple[str, ...]] = {
+    "claude": ("claude", "agy", "codex"),
+    "claude-fable": ("claude-fable", "claude", "agy", "codex"),
+}
 QUOTA_PROVIDER_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 MACHINE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 USAGE_PERIODS: tuple[str, ...] = ("today", "7d", "30d", "all")
@@ -45,7 +58,8 @@ BOT_COMMANDS: tuple[tuple[str, str], ...] = (
     ("quota", "Check Claude / Codex / Antigravity quotas"),
     ("usage", "Show today and 7-day token usage"),
     ("agent", "Show or switch default Q&A agent"),
-    ("claude", "Ask Claude (or set as default without args)"),
+    ("claude", "Ask Claude Opus 5.5 (or set as default)"),
+    ("fable", "Ask Claude Fable 5.2 (explicit high-tier mode)"),
     ("agy", "Ask official Antigravity CLI (or set as default)"),
     ("gemini", "Ask Gemini (or set as default without args)"),
     ("codex", "Ask Codex (or set as default without args)"),
@@ -63,6 +77,7 @@ BOT_COMMANDS: tuple[tuple[str, str], ...] = (
 
 AGENT_DEFAULT_HTTP_MODELS: dict[str, str] = {
     "claude": "group/coding-main",
+    "claude-fable": "group/claude-fable",
     "gemini": "group/deep-context",
     "codex": "group/second-opinion",
     "http": "group/coding-main",
@@ -70,20 +85,30 @@ AGENT_DEFAULT_HTTP_MODELS: dict[str, str] = {
 DEFAULT_WORKTREE_ROOT = Path("/tmp/ai-worktrees")
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_AGENT_TOKEN_PATTERN = (
+    r"claude-fable|claude-fabel|claudefable|claudefabel|claude_fable|claude_fabel|fable|"
+    r"claude|agy|gemini|codex"
+)
 AGENT_PREFIX_RE = re.compile(
-    r"^\s*(?:@|(?:ask|use|hey|with)\s+)(claude|agy|gemini|codex)\b[\s:,-]*(.+)$",
+    rf"^\s*(?:@|(?:ask|use|hey|with)\s+)({_AGENT_TOKEN_PATTERN})\b[\s:,-]*(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 COLON_AGENT_PREFIX_RE = re.compile(
-    r"^\s*(claude|agy|gemini|codex)\s*:\s*(.+)$",
+    rf"^\s*({_AGENT_TOKEN_PATTERN})\s*:\s*(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 VOICE_TASK_INTENT_RE = re.compile(
     r"^\s*(?:dispatch|sandbox\s+task|coding\s+task|start\s+task|task)\s+"
     r"(?:(?:on\s+|@)([A-Za-z0-9._-]+)\s+)?"
-    r"([A-Za-z0-9._-]+)"
-    r"(?:\s+(?:(?:with|using|via|on)\s+)?(claude|agy|gemini|codex)\b)?[\s:,-]+(.+)$",
+    r"([A-Za-z0-9._/-]+)"
+    rf"(?:\s+(?:(?:with|using|via|on)\s+)?({_AGENT_TOKEN_PATTERN})\b)?[\s:,-]+(.+)$",
     re.IGNORECASE | re.DOTALL,
+)
+QUOTA_ERROR_RE = re.compile(
+    r"(?:\b429\b|rate[\s_-]*limit|usage[\s_-]*limit|quota[\s_-]*(?:exceeded|exhausted|limit|reached)|"
+    r"hit your(?: \w+)? limit|too many requests|credit balance|limit reached|overloaded|"
+    r"exhausted your capacity|capacity limit|all (?:models|routes) (?:exhausted|resting|failed))",
+    re.IGNORECASE,
 )
 
 HIGH_RISK_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -176,6 +201,98 @@ def classify_risk(text: str) -> tuple[bool, list[str]]:
     return (bool(reasons), reasons)
 
 
+def normalize_agent_name(raw: str) -> str:
+    cleaned = raw.strip().lower()
+    if cleaned in FABLE_AGENT_ALIASES:
+        return "claude-fable"
+    return cleaned
+
+
+def is_quota_limit_error(exc_or_text: BaseException | str) -> bool:
+    return bool(QUOTA_ERROR_RE.search(str(exc_or_text)))
+
+
+def _window_reset_passed(resets_at: str | None) -> bool:
+    if not resets_at or not isinstance(resets_at, str):
+        return False
+    try:
+        dt = datetime.fromisoformat(resets_at.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return False
+        return datetime.now(dt.tzinfo) >= dt
+    except ValueError:
+        return False
+
+
+def _read_magpie_quota_snapshot(quotas_path: Path | None = None) -> dict[str, float]:
+    path = quotas_path or Path(
+        os.environ.get("MAGPIE_QUOTAS_FILE", str(Path.home() / ".config" / "magpie" / "quotas.json"))
+    )
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+
+    snapshot: dict[str, float] = {}
+    for key, entry in raw.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        provider = key.split("/", 1)[0].strip().lower()
+        quota_obj = entry.get("quota")
+        if not isinstance(quota_obj, dict):
+            continue
+        windows = quota_obj.get("windows")
+        if not isinstance(windows, list):
+            continue
+        for win in windows:
+            if not isinstance(win, dict):
+                continue
+            wname = str(win.get("name") or "").strip()
+            wname_l = wname.lower()
+            used_val = win.get("used")
+            if not isinstance(used_val, (int, float)):
+                continue
+            used_f = 0.0 if _window_reset_passed(win.get("resetsAt")) else float(used_val)
+            metric_key: str | None = None
+            if provider == "claude":
+                if "fable" in wname_l:
+                    metric_key = "claude_fable_used"
+                elif "5 hour" in wname_l or "5h" in wname_l:
+                    metric_key = "claude_5h_used"
+                elif ("7 day" in wname_l or "7d" in wname_l) and "·" not in wname:
+                    metric_key = "claude_7d_used"
+            elif provider == "codex":
+                if "7 day" in wname_l or "7d" in wname_l:
+                    metric_key = "codex_7d_used"
+            if metric_key is not None:
+                if metric_key not in snapshot or used_f < snapshot[metric_key]:
+                    snapshot[metric_key] = used_f
+    return snapshot
+
+
+def _precheck_skip_reason(backend: str, snap: dict[str, float]) -> str | None:
+    if backend == "claude-fable":
+        if snap.get("claude_5h_used", 0.0) >= 100.0:
+            return "Claude 5h quota exhausted"
+        if snap.get("claude_7d_used", 0.0) >= 100.0:
+            return "Claude 7d quota exhausted"
+        if snap.get("claude_fable_used", 0.0) >= 100.0:
+            return "Claude Fable 7d quota exhausted"
+    elif backend == "claude":
+        if snap.get("claude_5h_used", 0.0) >= 100.0:
+            return "Claude 5h quota exhausted"
+        if snap.get("claude_7d_used", 0.0) >= 100.0:
+            return "Claude 7d quota exhausted"
+    elif backend == "agy":
+        if not shutil.which("agy"):
+            return "agy CLI not found"
+    return None
+
+
 def parse_agent_prefix(text: str) -> tuple[str | None, str]:
     stripped = text.strip()
     if not stripped:
@@ -183,7 +300,7 @@ def parse_agent_prefix(text: str) -> tuple[str | None, str]:
     for pattern in (AGENT_PREFIX_RE, COLON_AGENT_PREFIX_RE):
         match = pattern.match(stripped)
         if match:
-            agent = match.group(1).lower()
+            agent = normalize_agent_name(match.group(1))
             rest = match.group(2).strip()
             if rest:
                 return (agent, rest)
@@ -212,7 +329,9 @@ class SandboxTaskRequest:
 def parse_task_command_args(raw_args: str, default_agent: str = "claude") -> SandboxTaskRequest:
     text = raw_args.strip()
     if not text:
-        raise ValueError("Usage: /task [@machine] <repo> [claude|agy|gemini|codex] <task description>")
+        raise ValueError(
+            "Usage: /task [@machine] <repo> [claude|claude-fable|agy|gemini|codex] <task description>"
+        )
 
     machine: str | None = None
     rest = text
@@ -234,14 +353,16 @@ def parse_task_command_args(raw_args: str, default_agent: str = "claude") -> San
         )
 
     repo_name = parts[0].strip()
-    fallback_agent = default_agent if default_agent in CODING_AGENTS else "claude"
+    norm_default = normalize_agent_name(default_agent)
+    fallback_agent = norm_default if norm_default in CODING_AGENTS else "claude"
 
-    if parts[1].lower() in CODING_AGENTS:
+    second_agent = normalize_agent_name(parts[1])
+    if second_agent in CODING_AGENTS:
         if len(parts) < 3 or not parts[2].strip():
-            raise ValueError(f"Please provide a task description after {parts[1].lower()}.")
+            raise ValueError(f"Please provide a task description after {second_agent}.")
         return SandboxTaskRequest(
             repo_name=repo_name,
-            agent=parts[1].lower(),
+            agent=second_agent,
             prompt=parts[2].strip(),
             machine=machine,
         )
@@ -261,7 +382,7 @@ def parse_voice_task_intent(text: str, default_agent: str = "claude") -> Sandbox
         return None
     raw_machine = (match.group(1) or "").strip()
     repo_name = match.group(2).strip()
-    chosen_agent = (match.group(3) or "").lower()
+    chosen_agent = normalize_agent_name(match.group(3) or "")
     prompt = match.group(4).strip()
     if not repo_name or not prompt:
         return None
@@ -271,7 +392,8 @@ def parse_voice_task_intent(text: str, default_agent: str = "claude") -> Sandbox
         machine = normalize_machine_name(raw_machine) if raw_machine else None
     except ValueError:
         return None
-    fallback_agent = default_agent if default_agent in CODING_AGENTS else "claude"
+    norm_default = normalize_agent_name(default_agent)
+    fallback_agent = norm_default if norm_default in CODING_AGENTS else "claude"
     return SandboxTaskRequest(
         repo_name=repo_name,
         agent=chosen_agent if chosen_agent in CODING_AGENTS else fallback_agent,
@@ -280,64 +402,208 @@ def parse_voice_task_intent(text: str, default_agent: str = "claude") -> Sandbox
     )
 
 
-def _workspace_root_path(workspace_root: Path | None = None) -> Path:
+MAX_REPO_SCAN_DEPTH = 4
+SKIP_SCAN_DIRS: frozenset[str] = frozenset(
+    {
+        "node_modules",
+        "vendor",
+        "target",
+        "dist",
+        "build",
+        "Pods",
+        "DerivedData",
+        "__pycache__",
+        "venv",
+        "copilot-worktrees",
+    }
+)
+REMOTE_FIND_REPOS_SH = (
+    'WS="$HOME/workspace"\n'
+    'if [ -d "$WS" ]; then\n'
+    '  find "$WS" -maxdepth 5 '
+    r"\( -name '.*' ! -name '.git' -o -name node_modules -o -name vendor -o -name Pods "
+    r"-o -name DerivedData -o -name target -o -name dist -o -name build "
+    r"-o -name copilot-worktrees \) -prune "
+    "-o -name .git -type d -print -prune 2>/dev/null "
+    '| while IFS= read -r gitdir; do\n'
+    '      rel="${gitdir#"$WS"/}"\n'
+    '      rel="${rel%/.git}"\n'
+    '      [ -n "$rel" ] && [ "$rel" != "$gitdir" ] && printf "%s\\n" "$rel"\n'
+    "    done\n"
+    "fi\n"
+)
+
+
+def _validate_repo_query(repo_name: str) -> str:
+    raw = repo_name.strip()
+    if not raw or raw.startswith("/") or raw.startswith("~") or "\\" in raw or "//" in raw:
+        raise ValueError(
+            f"Invalid repository name: {repo_name!r} (use a repo name or relative path under workspace)"
+        )
+    cleaned = raw.rstrip("/")
+    if not cleaned:
+        raise ValueError(
+            f"Invalid repository name: {repo_name!r} (use a repo name or relative path under workspace)"
+        )
+    segments = cleaned.split("/")
+    if any(seg in ("", ".", "..") for seg in segments):
+        raise ValueError(
+            f"Invalid repository name: {repo_name!r} (path traversal is not allowed)"
+        )
+    return cleaned
+
+
+def _workspace_root_paths(workspace_root: Path | None = None) -> list[Path]:
     if workspace_root is not None:
-        return workspace_root.expanduser().resolve()
+        return [workspace_root.expanduser().resolve()]
     raw = os.environ.get("AI_WORKSPACE_ROOT", str(Path.home() / "workspace"))
-    return Path(raw).expanduser().resolve()
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for part in raw.split(os.pathsep):
+        trimmed = part.strip()
+        if not trimmed:
+            continue
+        resolved = Path(trimmed).expanduser().resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            roots.append(resolved)
+    return roots or [(Path.home() / "workspace").resolve()]
+
+
+def _workspace_root_path(workspace_root: Path | None = None) -> Path:
+    return _workspace_root_paths(workspace_root)[0]
+
+
+def _scan_local_repos(
+    workspace_root: Path | None = None,
+    *,
+    max_depth: int = MAX_REPO_SCAN_DEPTH,
+) -> list[tuple[str, Path]]:
+    roots = _workspace_root_paths(workspace_root)
+    results: list[tuple[str, Path]] = []
+    seen_paths: set[Path] = set()
+
+    def _walk(root: Path, current: Path, depth: int) -> None:
+        if depth > max_depth:
+            return
+        try:
+            entries = sorted(current.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for entry in entries:
+            name = entry.name
+            if name.startswith(".") or name in SKIP_SCAN_DIRS:
+                continue
+            try:
+                if not entry.is_dir():
+                    continue
+                resolved = entry.resolve()
+                resolved.relative_to(root)
+            except (OSError, ValueError):
+                continue
+            if (resolved / ".git").is_dir():
+                if resolved not in seen_paths:
+                    seen_paths.add(resolved)
+                    rel = resolved.relative_to(root).as_posix()
+                    results.append((rel, resolved))
+                continue
+            if depth < max_depth:
+                _walk(root, resolved, depth + 1)
+
+    for root in roots:
+        if root.is_dir():
+            _walk(root, root, 1)
+    return sorted(results, key=lambda item: item[0].lower())
+
+
+def _match_repo_in_catalog(
+    cleaned: str,
+    catalog: list[tuple[str, Any]],
+    *,
+    scope_label: str,
+) -> tuple[str, Any]:
+    lowered = cleaned.lower()
+    exact_rel = [item for item in catalog if item[0] == cleaned]
+    if exact_rel:
+        return exact_rel[0]
+
+    ci_rel = [item for item in catalog if item[0].lower() == lowered]
+    if len(ci_rel) == 1:
+        return ci_rel[0]
+    if len(ci_rel) > 1:
+        opts = ", ".join(item[0] for item in ci_rel)
+        raise ValueError(f"Ambiguous repository {cleaned!r} on {scope_label}; specify one of: {opts}")
+
+    if "/" not in cleaned:
+        exact_base = [item for item in catalog if item[0].rsplit("/", 1)[-1] == cleaned]
+        if len(exact_base) == 1:
+            return exact_base[0]
+        if len(exact_base) > 1:
+            opts = ", ".join(item[0] for item in exact_base)
+            raise ValueError(
+                f"Ambiguous repository {cleaned!r} on {scope_label}; specify relative path: {opts}"
+            )
+
+        ci_base = [item for item in catalog if item[0].rsplit("/", 1)[-1].lower() == lowered]
+        if len(ci_base) == 1:
+            return ci_base[0]
+        if len(ci_base) > 1:
+            opts = ", ".join(item[0] for item in ci_base)
+            raise ValueError(
+                f"Ambiguous repository {cleaned!r} on {scope_label}; specify relative path: {opts}"
+            )
+
+    suggestions = [item[0] for item in catalog if lowered in item[0].lower()][:8]
+    if suggestions:
+        raise ValueError(
+            f"Repository {cleaned!r} not found on {scope_label}. "
+            f"Did you mean: {', '.join(suggestions)}?"
+        )
+    sample = ", ".join(item[0] for item in catalog[:15]) if catalog else "(no Git repositories found)"
+    suffix = f" ... (+{len(catalog) - 15} more)" if len(catalog) > 15 else ""
+    raise ValueError(
+        f"Repository {cleaned!r} not found on {scope_label}. "
+        f"Available ({len(catalog)}): {sample}{suffix}. "
+        "Tip: run /task or /task @<machine> to browse all repos, or clone under ~/workspace."
+    )
+
+
+def format_repo_catalog(repos: list[str]) -> str:
+    if not repos:
+        return "(no Git repositories found under ~/workspace)"
+    groups: dict[str, list[str]] = {}
+    for rel in repos:
+        if "/" in rel:
+            top, rest = rel.split("/", 1)
+            groups.setdefault(top, []).append(rest)
+        else:
+            groups.setdefault("root", []).append(rel)
+    lines: list[str] = []
+    if "root" in groups:
+        root_items = groups.pop("root")
+        lines.append(f"• root ({len(root_items)}): {', '.join(root_items)}")
+    for group_name in sorted(groups, key=str.lower):
+        items = groups[group_name]
+        lines.append(f"• {group_name}/ ({len(items)}): {', '.join(items)}")
+    lines.append("")
+    lines.append(
+        "Tip: pass either short name (e.g. fluxo-lpr-service) or path (e.g. fluxo/fluxo-lpr-service). "
+        "Clone any Git repo under ~/workspace to make it immediately available."
+    )
+    return "\n".join(lines)
 
 
 def list_workspace_repos(workspace_root: Path | None = None) -> list[str]:
-    root = _workspace_root_path(workspace_root)
-    if not root.is_dir():
-        return []
-    repos: list[str] = []
-    for entry in sorted(root.iterdir(), key=lambda p: p.name.lower()):
-        if entry.is_dir() and (entry / ".git").exists():
-            repos.append(entry.name)
-    return repos
+    return [rel for rel, _ in _scan_local_repos(workspace_root)]
 
 
 def resolve_workspace_repo(repo_name: str, workspace_root: Path | None = None) -> Path:
-    cleaned = repo_name.strip()
-    if (
-        not cleaned
-        or cleaned in (".", "..")
-        or "/" in cleaned
-        or "\\" in cleaned
-        or ".." in cleaned
-    ):
-        raise ValueError(
-            f"Invalid repository name: {repo_name!r} (must be a single folder name under workspace)"
-        )
-
-    root = _workspace_root_path(workspace_root)
-    if not root.is_dir():
-        raise ValueError(f"Workspace directory does not exist: {root}")
-
-    candidate = root / cleaned
-    if not candidate.is_dir():
-        lowered = cleaned.lower()
-        matches = [
-            entry
-            for entry in root.iterdir()
-            if entry.is_dir() and entry.name.lower() == lowered
-        ]
-        if matches:
-            candidate = matches[0]
-        else:
-            available = list_workspace_repos(root)
-            hint = ", ".join(available) if available else "(no Git repositories found)"
-            raise ValueError(f"Repository {cleaned!r} not found in {root}. Available: {hint}")
-
-    resolved = candidate.resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise ValueError(f"Repository path escapes workspace root: {resolved}") from exc
-
-    if not (resolved / ".git").exists():
-        raise ValueError(f"{resolved.name} is not a Git repository (missing .git)")
+    cleaned = _validate_repo_query(repo_name)
+    roots = _workspace_root_paths(workspace_root)
+    if not any(r.is_dir() for r in roots):
+        raise ValueError(f"Workspace directory does not exist: {roots[0]}")
+    catalog = _scan_local_repos(workspace_root)
+    _, resolved = _match_repo_in_catalog(cleaned, catalog, scope_label=str(roots[0]))
     return resolved
 
 
@@ -348,6 +614,7 @@ def _run_hc_exec(machine: str, script: str, *, timeout: int = 25) -> subprocess.
     full_script = f"set -euo pipefail\n{REMOTE_PATH_EXPORT}\n{script}"
     return subprocess.run(
         [hc_bin, "exec", "--on", machine, f"bash -lc {shlex.quote(full_script)}"],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -385,25 +652,15 @@ def list_remote_workspace_repos(machine: str) -> list[str]:
     norm = normalize_machine_name(machine)
     if norm is None:
         return list_workspace_repos()
-    script = """
-WS="$HOME/workspace"
-if [ -d "$WS" ]; then
-  for d in "$WS"/*; do
-    if [ -d "$d" ] && [ -e "$d/.git" ]; then
-      basename "$d"
-    fi
-  done
-fi
-"""
     try:
-        res = _run_hc_exec(norm, script)
+        res = _run_hc_exec(norm, REMOTE_FIND_REPOS_SH)
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"Timed out querying workspace on @{norm}.") from exc
     if res.returncode != 0:
         detail = (res.stderr or res.stdout or "").strip()
         raise ValueError(f"Failed to query repositories on @{norm}: {detail[:300]}")
-    repos = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
-    return sorted(repos, key=str.lower)
+    repos = sorted({ln.strip() for ln in res.stdout.splitlines() if ln.strip()}, key=str.lower)
+    return repos
 
 
 def resolve_remote_workspace_repo(machine: str, repo_name: str) -> tuple[str, str]:
@@ -412,76 +669,21 @@ def resolve_remote_workspace_repo(machine: str, repo_name: str) -> tuple[str, st
         local_path = resolve_workspace_repo(repo_name)
         return (str(local_path), local_path.name)
 
-    cleaned = repo_name.strip()
-    if (
-        not cleaned
-        or cleaned in (".", "..")
-        or "/" in cleaned
-        or "\\" in cleaned
-        or ".." in cleaned
-    ):
-        raise ValueError(
-            f"Invalid repository name: {repo_name!r} (must be a single folder name under workspace)"
-        )
+    cleaned = _validate_repo_query(repo_name)
+    repos = list_remote_workspace_repos(norm)
+    catalog = [(rel, rel) for rel in repos]
+    matched_rel, _ = _match_repo_in_catalog(cleaned, catalog, scope_label=f"@{norm}")
 
-    script = f"""
-REPO_ARG={shlex.quote(cleaned)}
-WS="$HOME/workspace"
-if [ ! -d "$WS" ]; then
-  echo "ERR:Workspace directory does not exist on @{norm}: $WS"
-  exit 0
-fi
-MATCH=""
-if [ -d "$WS/$REPO_ARG" ] && [ -e "$WS/$REPO_ARG/.git" ]; then
-  MATCH="$WS/$REPO_ARG"
-else
-  LOWER_ARG=$(printf '%s' "$REPO_ARG" | tr '[:upper:]' '[:lower:]')
-  for d in "$WS"/*; do
-    if [ -d "$d" ] && [ -e "$d/.git" ]; then
-      BN=$(basename "$d")
-      LOWER_BN=$(printf '%s' "$BN" | tr '[:upper:]' '[:lower:]')
-      if [ "$LOWER_BN" = "$LOWER_ARG" ]; then
-        MATCH="$d"
-        break
-      fi
-    fi
-  done
-fi
-if [ -n "$MATCH" ]; then
-  REAL=$(cd "$MATCH" && pwd -P)
-  printf 'OK:%s\\t%s\\n' "$REAL" "$(basename "$REAL")"
-else
-  AVAIL=""
-  for d in "$WS"/*; do
-    if [ -d "$d" ] && [ -e "$d/.git" ]; then
-      BN=$(basename "$d")
-      AVAIL="${{AVAIL:+$AVAIL, }}$BN"
-    fi
-  done
-  printf 'MISS:%s\\n' "${{AVAIL:-(no Git repositories found)}}"
-fi
-"""
+    script = f'cd "$HOME/workspace/"{shlex.quote(matched_rel)} && pwd -P\n'
     try:
         res = _run_hc_exec(norm, script)
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"Timed out resolving repository on @{norm}.") from exc
-    if res.returncode != 0:
+    if res.returncode != 0 or not res.stdout.strip():
         detail = (res.stderr or res.stdout or "").strip()
-        raise ValueError(f"Failed to resolve repository on @{norm}: {detail[:300]}")
-
-    for line in res.stdout.splitlines():
-        if line.startswith("OK:"):
-            payload = line[3:]
-            if "\t" in payload:
-                repo_path, canonical_name = payload.split("\t", 1)
-                return (repo_path.strip(), canonical_name.strip())
-        elif line.startswith("ERR:"):
-            raise ValueError(line[4:].strip())
-        elif line.startswith("MISS:"):
-            hint = line[5:].strip()
-            raise ValueError(f"Repository {cleaned!r} not found on @{norm}. Available: {hint}")
-
-    raise ValueError(f"Unexpected response resolving repository on @{norm}: {res.stdout[:200]}")
+        raise ValueError(f"Failed to resolve repository {matched_rel!r} on @{norm}: {detail[:300]}")
+    real_path = res.stdout.strip().splitlines()[-1].strip()
+    return (real_path, matched_rel)
 
 
 def generate_telegram_task_id() -> str:
@@ -989,34 +1191,35 @@ def build_telegram_request(*, read_timeout: float = 30.0) -> Any:
     )
 
 
-def run_assistant_query(
+def _run_single_backend_query(
+    backend: str,
     prompt: str,
+    system_prompt: str,
+    timeout: int,
     *,
-    allow_high_risk: bool = False,
-    backend_override: str | None = None,
+    allow_high_risk: bool,
+    query_cwd: str | None,
 ) -> str:
-    backend = (backend_override or os.environ.get("ASSISTANT_BACKEND", "claude")).strip().lower()
-    timeout = int(os.environ.get("ASSISTANT_TIMEOUT_SEC", "300"))
-    system_prompt = CONFIRMED_SYSTEM_PROMPT if allow_high_risk else READONLY_SYSTEM_PROMPT
-    ws_root = _workspace_root_path()
-    query_cwd = str(ws_root) if ws_root.is_dir() else None
-
     if backend == "http":
         return _run_http_backend(prompt, system_prompt, timeout)
 
-    if backend == "claude":
+    if backend in ("claude", "claude-fable"):
         claude_bin = shutil.which("claude")
         if not claude_bin:
             return _run_http_backend(
-                prompt, system_prompt, timeout, model_override=AGENT_DEFAULT_HTTP_MODELS["claude"]
+                prompt, system_prompt, timeout, model_override=AGENT_DEFAULT_HTTP_MODELS[backend]
             )
-        cmd = [
-            claude_bin,
-            "-p",
-            prompt,
-            "--append-system-prompt",
-            system_prompt,
-        ]
+        cmd = [claude_bin]
+        if backend == "claude-fable":
+            cmd.extend(["--model", AGENT_DEFAULT_HTTP_MODELS["claude-fable"]])
+        cmd.extend(
+            [
+                "-p",
+                prompt,
+                "--append-system-prompt",
+                system_prompt,
+            ]
+        )
         if not allow_high_risk:
             cmd.extend(["--disallowedTools", "Bash,Edit,Write,NotebookEdit"])
         try:
@@ -1031,14 +1234,16 @@ def run_assistant_query(
             )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(
-                f"claude timed out after {timeout}s in one-shot Q&A mode. "
-                "Tip: for coding or multi-step repo tasks, use /task [@machine] <repo> claude <prompt> "
+                f"{backend} timed out after {timeout}s in one-shot Q&A mode. "
+                f"Tip: for coding or multi-step repo tasks, use /task [@machine] <repo> {backend} <prompt> "
                 "so it runs asynchronously in Herdr."
             ) from exc
         out = (proc.stdout or "").strip()
-        if proc.returncode != 0 and not out:
-            err = (proc.stderr or "").strip()
-            raise RuntimeError(f"claude exited {proc.returncode}: {err[:400]}")
+        err = (proc.stderr or "").strip()
+        if proc.returncode != 0:
+            combined = err or out
+            if not out or is_quota_limit_error(combined):
+                raise RuntimeError(f"{backend} exited {proc.returncode}: {combined[:400]}")
         return out or "(empty response)"
 
     if backend == "agy":
@@ -1093,9 +1298,11 @@ def run_assistant_query(
                 "so it runs asynchronously in Herdr."
             ) from exc
         out = (proc.stdout or "").strip()
-        if proc.returncode != 0 and not out:
-            err = (proc.stderr or "").strip()
-            raise RuntimeError(f"agy exited {proc.returncode}: {err[:400]}")
+        err = (proc.stderr or "").strip()
+        if proc.returncode != 0:
+            combined = err or out
+            if not out or is_quota_limit_error(combined):
+                raise RuntimeError(f"agy exited {proc.returncode}: {combined[:400]}")
         return out or "(empty response)"
 
     if backend == "gemini":
@@ -1122,9 +1329,11 @@ def run_assistant_query(
                 "so it runs asynchronously in Herdr."
             ) from exc
         out = (proc.stdout or "").strip()
-        if proc.returncode != 0 and not out:
-            err = (proc.stderr or "").strip()
-            raise RuntimeError(f"gemini exited {proc.returncode}: {err[:400]}")
+        err = (proc.stderr or "").strip()
+        if proc.returncode != 0:
+            combined = err or out
+            if not out or is_quota_limit_error(combined):
+                raise RuntimeError(f"gemini exited {proc.returncode}: {combined[:400]}")
         return out or "(empty response)"
 
     if backend == "codex":
@@ -1167,12 +1376,66 @@ def run_assistant_query(
             out = out_file.read_text(encoding="utf-8").strip() if out_file.is_file() else ""
             if not out:
                 out = (proc.stdout or "").strip()
-            if proc.returncode != 0 and not out:
-                err = (proc.stderr or "").strip()
-                raise RuntimeError(f"codex exec exited {proc.returncode}: {err[:400]}")
+            err = (proc.stderr or "").strip()
+            if proc.returncode != 0:
+                combined = err or out
+                if not out or is_quota_limit_error(combined):
+                    raise RuntimeError(f"codex exec exited {proc.returncode}: {combined[:400]}")
             return out or "(empty response)"
 
     raise ValueError(f"Unsupported ASSISTANT_BACKEND: {backend!r}")
+
+
+def run_assistant_query(
+    prompt: str,
+    *,
+    allow_high_risk: bool = False,
+    backend_override: str | None = None,
+) -> str:
+    requested = normalize_agent_name(backend_override or os.environ.get("ASSISTANT_BACKEND", "claude"))
+    timeout = int(os.environ.get("ASSISTANT_TIMEOUT_SEC", "300"))
+    system_prompt = CONFIRMED_SYSTEM_PROMPT if allow_high_risk else READONLY_SYSTEM_PROMPT
+    ws_root = _workspace_root_path()
+    query_cwd = str(ws_root) if ws_root.is_dir() else None
+
+    chain = FAILOVER_CHAINS.get(requested, (requested,))
+    snap = (
+        {}
+        if len(chain) <= 1 or os.environ.get("AI_ASSISTANT_DISABLE_QUOTA_PRECHECK", "0") == "1"
+        else _read_magpie_quota_snapshot()
+    )
+
+    last_exc: BaseException | None = None
+    for idx, candidate in enumerate(chain):
+        has_next = idx + 1 < len(chain)
+        if has_next:
+            skip_reason = _precheck_skip_reason(candidate, snap)
+            if skip_reason:
+                LOGGER.warning("Pre-flight failover skipping %s (%s)", candidate, skip_reason)
+                continue
+        try:
+            answer = _run_single_backend_query(
+                candidate,
+                prompt,
+                system_prompt,
+                timeout,
+                allow_high_risk=allow_high_risk,
+                query_cwd=query_cwd,
+            )
+            if candidate != requested:
+                return f"[Auto-failover: {requested} -> {candidate}]\n{answer}"
+            return answer
+        except Exception as exc:
+            last_exc = exc
+            if has_next and (
+                is_quota_limit_error(exc) or (candidate == "agy" and "not found" in str(exc).lower())
+            ):
+                LOGGER.warning("Runtime failover from %s due to quota/availability error: %s", candidate, exc)
+                continue
+            raise
+
+    assert last_exc is not None
+    raise last_exc
 
 
 def start_sandbox_coding_task(
@@ -1687,7 +1950,7 @@ def run_bot() -> int:
         compute_type=os.environ.get("WHISPER_COMPUTE_TYPE", "float16"),
     )
     pending = PendingActionStore(ttl_seconds=float(os.environ.get("CONFIRM_TTL_SEC", "300")))
-    default_backend_env = os.environ.get("ASSISTANT_BACKEND", "claude").strip().lower()
+    default_backend_env = normalize_agent_name(os.environ.get("ASSISTANT_BACKEND", "claude"))
     if default_backend_env not in SUPPORTED_AGENTS:
         default_backend_env = "claude"
     user_default_agent: dict[int, str] = {}
@@ -1861,12 +2124,15 @@ def run_bot() -> int:
         )
         schedule_task_monitor(bot, chat_id, task_info)
         target_label = f"@{machine}" if machine else "@hub"
+        failover_reason = task_info.get("failover_reason", "").strip()
+        failover_line = f"• Auto-Failover: {failover_reason}\n" if failover_reason else ""
         await retry_telegram_call(
             lambda: reply_fn(
                 "🚀 Started isolated sandbox coding task:\n"
                 f"• Machine: {target_label}\n"
                 f"• Repo: {task_info['repo_name']}\n"
                 f"• Agent: {task_info['agent']}\n"
+                f"{failover_line}"
                 f"• Isolation: {task_info.get('isolation', 'sandbox+git-worktree')}\n"
                 f"• Branch: {task_info['branch']}\n"
                 f"• Task ID: {task_info['task_id']}\n"
@@ -1995,7 +2261,7 @@ def run_bot() -> int:
         if message is None:
             return
 
-        effective_default = (agent_override or get_user_agent(user_id)).lower()
+        effective_default = normalize_agent_name(agent_override or get_user_agent(user_id))
         voice_task = parse_voice_task_intent(prompt, default_agent=effective_default)
         if voice_task is not None:
             await propose_or_start_task(update, context, user_id, voice_task)
@@ -2007,7 +2273,7 @@ def run_bot() -> int:
                 agent_override = detected_agent
                 prompt = cleaned_prompt
 
-        chosen_agent = (agent_override or get_user_agent(user_id)).lower()
+        chosen_agent = normalize_agent_name(agent_override or get_user_agent(user_id))
         high_risk, reasons = classify_risk(prompt)
         if high_risk:
             action = pending.create(
@@ -2123,12 +2389,13 @@ def run_bot() -> int:
             "• /quota [claude|codex|agy] (subscription allowance & reset times)\n"
             "• /usage [today|7d|30d|all] (token and request statistics)\n\n"
             "[Agent Q&A (Read-Only Safe Mode)]\n"
-            "• /claude, /agy, /gemini, /codex <question> "
+            "• /claude, /fable, /agy, /gemini, /codex <question> "
             "(one-shot query; omit question to switch default)\n"
-            "• /agent [claude|agy|gemini|codex|http] (show or switch default Q&A agent)\n"
-            "• Voice/text prefixes supported: @agy ..., @gemini ..., ask codex ..., use claude ...\n\n"
+            "• /agent [claude|claude-fable|agy|gemini|codex|http] (show or switch default Q&A agent)\n"
+            "• Failover: claude (opus-5-5 -> agy -> codex); /fable (fable-5-2 -> opus-5-5 -> agy -> codex)\n"
+            "• Voice/text prefixes supported: @agy ..., @claude-fable ..., ask codex ..., use claude ...\n\n"
             "[Remote Sandbox Coding Tasks (Hub + Federated Machines)]\n"
-            "• /task [@machine] <repo> [claude|agy|gemini|codex] <description>\n"
+            "• /task [@machine] <repo> [claude|claude-fable|agy|gemini|codex] <description>\n"
             "• List remote repos: /task @imac  or  /task @laptop\n"
             "• Voice supported: \"dispatch on imac iOS with claude ...\"\n"
             "• /machines (connected hosts) | /tasks (active list)\n"
@@ -2208,7 +2475,7 @@ def run_bot() -> int:
         message = update.effective_message
         if uid is None or message is None:
             return
-        arg = " ".join(context.args or []).strip().lower()
+        arg = normalize_agent_name(" ".join(context.args or []))
         if arg:
             if arg not in SUPPORTED_AGENTS:
                 await message.reply_text(
@@ -2227,17 +2494,26 @@ def run_bot() -> int:
                         f"{'● ' if current == name else ''}{name}",
                         callback_data=f"agentpick:{name}",
                     )
-                    for name in ("claude", "agy", "codex", "gemini")
-                ]
+                    for name in ("claude", "claude-fable", "agy")
+                ],
+                [
+                    InlineKeyboardButton(
+                        f"{'● ' if current == name else ''}{name}",
+                        callback_data=f"agentpick:{name}",
+                    )
+                    for name in ("codex", "gemini")
+                ],
             ]
         )
         await message.reply_text(
             f"🤖 Current default Q&A agent: {current}\n"
-            "Tap a button below to switch, or use /claude, /agy, /codex, /gemini for one-shot queries:",
+            "Tap a button below to switch, or use /claude, /fable, /agy, /codex, /gemini for one-shot queries:",
             reply_markup=keyboard,
         )
 
     def make_agent_command_handler(agent_name: str):
+        cmd_hint = "/fable" if agent_name == "claude-fable" else f"/{agent_name}"
+
         async def _handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             uid = check_auth(update)
             message = update.effective_message
@@ -2250,7 +2526,7 @@ def run_bot() -> int:
                 user_default_agent[uid] = agent_name
                 await message.reply_text(
                     f"✅ Default Q&A agent switched to: {agent_name}\n"
-                    f"(For a one-shot query, run /{agent_name} <question>)"
+                    f"(For a one-shot query, run {cmd_hint} <question>)"
                 )
                 return
             await process_prompt(update, context, uid, prompt, agent_override=agent_name)
@@ -2267,22 +2543,24 @@ def run_bot() -> int:
         raw_args = parts[1].strip() if len(parts) > 1 else ""
         if not raw_args:
             repos = list_workspace_repos()
-            repo_list = ", ".join(repos) if repos else "(no Git repositories found)"
+            catalog_text = format_repo_catalog(repos)
             machines = await asyncio.to_thread(list_herdr_machines)
             machine_names = [f"@{m['name']}" for m in machines if m.get("name")]
             machine_line = (
-                f"\nFederated machines: {', '.join(machine_names)} (use `/task @imac` to list repos)"
+                f"\nFederated machines: {', '.join(machine_names)} (use `/task @imac` or `/task @laptop`)"
                 if machine_names
                 else ""
             )
-            await message.reply_text(
+            await send_long(
+                message.reply_text,
                 "📦 Sandbox Coding Task Usage:\n"
-                "/task [@machine] <repo> [claude|agy|gemini|codex] <task description>\n"
+                "/task [@machine] <repo> [claude|claude-fable|agy|gemini|codex] <task description>\n"
                 "Examples:\n"
-                "• /task dotfiles claude review zsh aliases\n"
-                "• /task @imac iOS claude fix Xcode build warnings\n"
-                "• /task @laptop dotfiles codex audit flake inputs\n\n"
-                f"Hub repositories: {repo_list}{machine_line}"
+                "• /task fluxo-lpr-service claude audit plate retry tests\n"
+                "• /task @imac datelab_ios claude fix Xcode build warnings\n"
+                "• /task @laptop epark-bff codex check api handlers\n"
+                f"{machine_line}\n\n"
+                f"Hub repositories ({len(repos)}):\n{catalog_text}",
             )
             return
 
@@ -2290,23 +2568,39 @@ def run_bot() -> int:
             try:
                 target_machine = normalize_machine_name(raw_args)
             except ValueError as exc:
-                await message.reply_text(f"❌ {exc}")
+                await safe_reply(message, f"❌ {exc}")
                 return
             if target_machine is None:
                 repos = list_workspace_repos()
-                repo_list = ", ".join(repos) if repos else "(no Git repositories found)"
-                await message.reply_text(f"📦 Repositories on @hub:\n{repo_list}")
+                await send_long(
+                    message.reply_text,
+                    f"📦 Repositories on @hub ({len(repos)}):\n{format_repo_catalog(repos)}",
+                )
                 return
-            wait_msg = await message.reply_text(f"⏳ Listing Git repositories on @{target_machine}...")
+            wait_msg: Any = None
+            try:
+                wait_msg = await safe_reply(
+                    message, f"⏳ Listing Git repositories on @{target_machine}..."
+                )
+            except Exception:
+                wait_msg = None
             try:
                 repos = await asyncio.to_thread(list_remote_workspace_repos, target_machine)
-                repo_list = ", ".join(repos) if repos else "(no Git repositories found)"
-                await wait_msg.edit_text(
-                    f"📦 Repositories on @{target_machine}:\n{repo_list}\n\n"
-                    f"Usage: /task @{target_machine} <repo> [claude|agy|codex|gemini] <description>"
+                await try_delete(wait_msg)
+                await send_long(
+                    message.reply_text,
+                    f"📦 Repositories on @{target_machine} ({len(repos)}):\n"
+                    f"{format_repo_catalog(repos)}\n\n"
+                    f"Usage: /task @{target_machine} <repo> [claude|agy|codex|gemini] <description>",
                 )
             except ValueError as exc:
-                await wait_msg.edit_text(f"❌ {exc}")
+                if wait_msg is not None:
+                    try:
+                        await safe_edit(wait_msg, f"❌ {exc}")
+                        return
+                    except Exception:
+                        pass
+                await safe_reply(message, f"❌ {exc}")
             return
 
         try:
@@ -2566,8 +2860,15 @@ def run_bot() -> int:
                                 f"{'● ' if current == name else ''}{name}",
                                 callback_data=f"agentpick:{name}",
                             )
-                            for name in ("claude", "agy", "codex", "gemini")
-                        ]
+                            for name in ("claude", "claude-fable", "agy")
+                        ],
+                        [
+                            InlineKeyboardButton(
+                                f"{'● ' if current == name else ''}{name}",
+                                callback_data=f"agentpick:{name}",
+                            )
+                            for name in ("codex", "gemini")
+                        ],
                     ]
                 )
                 await query.message.reply_text(
@@ -2594,9 +2895,10 @@ def run_bot() -> int:
             return
 
         if verb == "agentpick":
-            if payload in SUPPORTED_AGENTS:
-                user_default_agent[uid] = payload
-                await query.edit_message_text(f"✅ Default Q&A agent switched to: {payload}")
+            picked = normalize_agent_name(payload)
+            if picked in SUPPORTED_AGENTS:
+                user_default_agent[uid] = picked
+                await query.edit_message_text(f"✅ Default Q&A agent switched to: {picked}")
             return
 
         if verb == "taskpeek":
@@ -2782,6 +3084,12 @@ def run_bot() -> int:
     app.add_handler(CommandHandler("briefing", handle_briefing))
     app.add_handler(CommandHandler("agent", handle_agent))
     app.add_handler(CommandHandler("claude", make_agent_command_handler("claude")))
+    app.add_handler(
+        CommandHandler(
+            ["fable", "claude_fable", "claude_fabel"],
+            make_agent_command_handler("claude-fable"),
+        )
+    )
     app.add_handler(CommandHandler("agy", make_agent_command_handler("agy")))
     app.add_handler(CommandHandler("gemini", make_agent_command_handler("gemini")))
     app.add_handler(CommandHandler("codex", make_agent_command_handler("codex")))

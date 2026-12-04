@@ -202,6 +202,120 @@ class AiTaskTest(unittest.TestCase):
         self.assertIn("--dangerously-skip-permissions", cmd)
         self.assertEqual(cmd[-2:], ["-i", "audit repo"])
 
+    def test_claude_fable_aliases_and_commands(self):
+        for alias in ("claude-fable", "claude-fabel", "CLAUDE-FABEL", "claudefable", "fable"):
+            with self.subTest(alias=alias):
+                self.assertEqual(ai_task.normalize_agent_name(alias), "claude-fable")
+        local_cmd = ai_task.agent_command("claude-fabel", "deep refactor")
+        self.assertEqual(
+            local_cmd,
+            ["claude", "--model", "group/claude-fable", "--dangerously-skip-permissions", "deep refactor"],
+        )
+        remote_cmd = ai_task.agent_command("claude-fable", "remote refactor", remote=True)
+        self.assertEqual(
+            remote_cmd,
+            [
+                "claude",
+                "--model",
+                "hub/group/claude-fable",
+                "--dangerously-skip-permissions",
+                "remote refactor",
+            ],
+        )
+        parsed = ai_task.build_parser().parse_args(["start", "dotfiles", "t1", "--agent", "claude-fabel"])
+        self.assertEqual(parsed.agent, "claude-fable")
+
+    def test_quota_snapshot_and_failover_chains(self):
+        import json
+
+        with tempfile.TemporaryDirectory(prefix="ai-quota-test-") as td:
+            qpath = Path(td) / "quotas.json"
+            qpath.write_text(
+                json.dumps(
+                    {
+                        "claude/test@example.com": {
+                            "quota": {
+                                "windows": [
+                                    {"name": "5 hours", "used": 100, "resetsAt": "2099-01-01T00:00:00Z"},
+                                    {"name": "7 days", "used": 69, "resetsAt": "2099-01-08T00:00:00Z"},
+                                    {
+                                        "name": "7 days · Fable",
+                                        "used": 100,
+                                        "resetsAt": "2020-01-01T00:00:00Z",
+                                    },
+                                ]
+                            }
+                        },
+                        "codex/test@example.com": {
+                            "quota": {
+                                "windows": [
+                                    {"name": "7 days", "used": 53, "resetsAt": "2099-01-11T00:00:00Z"}
+                                ]
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            snap = ai_task.read_local_quota_snapshot(qpath)
+            self.assertEqual(snap["claude_5h_used"], 100.0)
+            self.assertEqual(snap["claude_7d_used"], 69.0)
+            # Past resetsAt resets window usage to 0.0
+            self.assertEqual(snap["claude_fable_used"], 0.0)
+            self.assertEqual(snap["codex_7d_used"], 53.0)
+
+        # Default claude chain: claude (opus-5-5) -> agy -> codex
+        self.assertEqual(
+            ai_task.resolve_task_agent_with_failover(
+                "claude", quota_snapshot={"claude_5h_used": 48, "claude_7d_used": 69}, agy_available=True
+            ),
+            ("claude", None),
+        )
+        eff, reason = ai_task.resolve_task_agent_with_failover(
+            "claude", quota_snapshot={"claude_5h_used": 100, "claude_7d_used": 69}, agy_available=True
+        )
+        self.assertEqual(eff, "agy")
+        self.assertIn("claude -> agy", reason or "")
+
+        eff, reason = ai_task.resolve_task_agent_with_failover(
+            "claude", quota_snapshot={"claude_5h_used": 100, "claude_7d_used": 69}, agy_available=False
+        )
+        self.assertEqual(eff, "codex")
+        self.assertIn("claude -> codex", reason or "")
+
+        # Explicit claude-fable chain: claude-fable -> claude (opus-5-5) -> agy -> codex
+        self.assertEqual(
+            ai_task.resolve_task_agent_with_failover(
+                "claude-fabel",
+                quota_snapshot={"claude_5h_used": 48, "claude_7d_used": 69, "claude_fable_used": 73},
+                agy_available=True,
+            ),
+            ("claude-fable", None),
+        )
+        eff, reason = ai_task.resolve_task_agent_with_failover(
+            "claude-fabel",
+            quota_snapshot={"claude_5h_used": 48, "claude_7d_used": 69, "claude_fable_used": 100},
+            agy_available=True,
+        )
+        self.assertEqual(eff, "claude")
+        self.assertIn("claude-fable -> claude", reason or "")
+
+        eff, reason = ai_task.resolve_task_agent_with_failover(
+            "claude-fable",
+            quota_snapshot={"claude_5h_used": 100, "claude_7d_used": 69, "claude_fable_used": 100},
+            agy_available=True,
+        )
+        self.assertEqual(eff, "agy")
+        self.assertIn("claude-fable -> agy", reason or "")
+
+        eff, reason = ai_task.resolve_task_agent_with_failover(
+            "claude-fable",
+            quota_snapshot={"claude_5h_used": 100, "claude_7d_used": 100, "claude_fable_used": 100},
+            agy_available=False,
+        )
+        self.assertEqual(eff, "codex")
+        self.assertIn("claude-fable -> codex", reason or "")
+
     def test_normalize_machine(self):
         for local_alias in (None, "", "hub", "local", "desktop", "@hub", "@LOCAL"):
             self.assertIsNone(ai_task.normalize_machine(local_alias))
@@ -462,6 +576,73 @@ class AiAssistantGuardrailTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         ai_assistant.resolve_workspace_repo(bad, ws)
 
+    def test_nested_and_multi_root_workspace_repo_resolution(self):
+        with tempfile.TemporaryDirectory(prefix="ai-ws-nested-") as td:
+            base = Path(td).resolve()
+            ws = base / "workspace"
+            extra = base / "extra-repos"
+            (ws / "dotfiles" / ".git").mkdir(parents=True)
+            (ws / "fluxo" / "fluxo-lpr-service" / ".git").mkdir(parents=True)
+            (ws / "zgedu" / "zgedu-admin" / "server" / ".git").mkdir(parents=True)
+            (ws / "go" / "acking-admin" / "server" / ".git").mkdir(parents=True)
+            # Linked worktree has .git as a file and must be excluded from main-repo catalog.
+            wt = ws / "fluxo" / "copilot-worktrees" / "wt1"
+            wt.mkdir(parents=True)
+            (wt / ".git").write_text("gitdir: /tmp/fake\n", encoding="utf-8")
+
+            repos = ai_assistant.list_workspace_repos(ws)
+            self.assertIn("dotfiles", repos)
+            self.assertIn("fluxo/fluxo-lpr-service", repos)
+            self.assertIn("zgedu/zgedu-admin/server", repos)
+            self.assertIn("go/acking-admin/server", repos)
+            self.assertFalse(any("copilot-worktrees" in r for r in repos), repos)
+
+            # Unique short basename and explicit relative path both resolve cleanly.
+            expected_lpr = ws / "fluxo" / "fluxo-lpr-service"
+            self.assertEqual(ai_assistant.resolve_workspace_repo("fluxo-lpr-service", ws), expected_lpr)
+            self.assertEqual(ai_assistant.resolve_workspace_repo("FLUXO-LPR-SERVICE", ws), expected_lpr)
+            self.assertEqual(
+                ai_assistant.resolve_workspace_repo("fluxo/fluxo-lpr-service", ws), expected_lpr
+            )
+
+            # Ambiguous basename raises with candidate relative paths; explicit relative path works.
+            with self.assertRaises(ValueError) as cm:
+                ai_assistant.resolve_workspace_repo("server", ws)
+            self.assertIn("go/acking-admin/server", str(cm.exception))
+            self.assertIn("zgedu/zgedu-admin/server", str(cm.exception))
+            self.assertEqual(
+                ai_assistant.resolve_workspace_repo("zgedu/zgedu-admin/server", ws),
+                ws / "zgedu" / "zgedu-admin" / "server",
+            )
+
+            # Traversal and absolute paths remain blocked.
+            for bad in ("../etc", "fluxo/../../etc", "/etc/passwd", "dotfiles/sub", "fluxo//fluxo-lpr-service"):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(ValueError):
+                        ai_assistant.resolve_workspace_repo(bad, ws)
+
+            # Multi-root AI_WORKSPACE_ROOT via colon-separated env var.
+            (extra / "lab-tool" / ".git").mkdir(parents=True)
+            prev_env = os.environ.get("AI_WORKSPACE_ROOT")
+            os.environ["AI_WORKSPACE_ROOT"] = f"{ws}{os.pathsep}{extra}"
+            try:
+                self.assertEqual(ai_assistant.resolve_workspace_repo("lab-tool"), extra / "lab-tool")
+            finally:
+                if prev_env is None:
+                    os.environ.pop("AI_WORKSPACE_ROOT", None)
+                else:
+                    os.environ["AI_WORKSPACE_ROOT"] = prev_env
+
+            # Voice intent accepts nested relative repo paths.
+            voice = ai_assistant.parse_voice_task_intent(
+                "dispatch on imac iOS/datelab_ios with claude fix build"
+            )
+            self.assertIsNotNone(voice)
+            self.assertEqual(voice.machine, "imac")
+            self.assertEqual(voice.repo_name, "iOS/datelab_ios")
+            self.assertEqual(voice.agent, "claude")
+            self.assertEqual(voice.prompt, "fix build")
+
     def test_bot_commands_valid_for_telegram_menu(self):
         cmds = ai_assistant.BOT_COMMANDS
         self.assertGreater(len(cmds), 0)
@@ -472,9 +653,20 @@ class AiAssistantGuardrailTest(unittest.TestCase):
             self.assertNotIn(name, seen)
             seen.add(name)
             self.assertTrue(1 <= len(desc) <= 256)
-        for required in ("menu", "quota", "usage", "claude", "agy", "gemini", "codex", "task", "machines"):
+        for required in (
+            "menu",
+            "quota",
+            "usage",
+            "claude",
+            "fable",
+            "agy",
+            "gemini",
+            "codex",
+            "task",
+            "machines",
+        ):
             self.assertIn(required, seen)
-        self.assertEqual(len(cmds), 18)
+        self.assertEqual(len(cmds), 19)
 
     def test_format_quota_entries(self):
         sample = [
@@ -616,6 +808,105 @@ class AiAssistantGuardrailTest(unittest.TestCase):
         self.assertEqual(req.repo_name, "dotfiles")
         self.assertEqual(req.agent, "agy")
         self.assertEqual(req.prompt, "fix zsh alias")
+
+    def test_claude_fable_aliases_and_task_parsing(self):
+        for alias in ("claude-fable", "claude-fabel", "claudefable", "fable", "CLAUDE_FABEL"):
+            self.assertEqual(ai_assistant.normalize_agent_name(alias), "claude-fable")
+        self.assertEqual(
+            ai_assistant.parse_agent_prefix("@claude-fabel design new API"),
+            ("claude-fable", "design new API"),
+        )
+        self.assertEqual(
+            ai_assistant.parse_agent_prefix("claude-fable: review architecture"),
+            ("claude-fable", "review architecture"),
+        )
+        task_req = ai_assistant.parse_task_command_args("dotfiles claude-fabel audit modules")
+        self.assertEqual(task_req.agent, "claude-fable")
+        self.assertEqual(task_req.prompt, "audit modules")
+
+        remote_req = ai_assistant.parse_task_command_args("@imac iOS fable fix crash")
+        self.assertEqual(remote_req.machine, "imac")
+        self.assertEqual(remote_req.agent, "claude-fable")
+
+        voice_req = ai_assistant.parse_voice_task_intent(
+            "dispatch dotfiles with claude-fabel refactor router"
+        )
+        self.assertIsNotNone(voice_req)
+        self.assertEqual(voice_req.agent, "claude-fable")
+        self.assertEqual(voice_req.prompt, "refactor router")
+
+    def test_run_assistant_query_failover_chains(self):
+        from unittest import mock
+
+        # 1. Runtime 429 chain for claude-fabel: claude-fable -> claude -> agy -> codex
+        called: list[str] = []
+
+        def fake_single(backend, prompt, system_prompt, timeout, *, allow_high_risk, query_cwd):
+            called.append(backend)
+            if backend != "codex":
+                raise RuntimeError(f"{backend} exited 1: HTTP 429 rate limit exceeded")
+            return "final answer from codex"
+
+        with (
+            mock.patch.object(ai_assistant, "_read_magpie_quota_snapshot", return_value={}),
+            mock.patch.object(ai_assistant.shutil, "which", return_value="/usr/bin/fake"),
+            mock.patch.object(ai_assistant, "_run_single_backend_query", side_effect=fake_single),
+        ):
+            out = ai_assistant.run_assistant_query("hello", backend_override="claude-fabel")
+        self.assertEqual(called, ["claude-fable", "claude", "agy", "codex"])
+        self.assertTrue(out.startswith("[Auto-failover: claude-fable -> codex]\n"))
+        self.assertIn("final answer from codex", out)
+
+        # 2. Default claude chain: claude -> agy (stops at agy on success)
+        called.clear()
+
+        def fake_claude_to_agy(backend, prompt, system_prompt, timeout, *, allow_high_risk, query_cwd):
+            called.append(backend)
+            if backend == "claude":
+                raise RuntimeError("claude exited 1: You've hit your limit")
+            return "answered by agy"
+
+        with (
+            mock.patch.object(ai_assistant, "_read_magpie_quota_snapshot", return_value={}),
+            mock.patch.object(ai_assistant.shutil, "which", return_value="/usr/bin/fake"),
+            mock.patch.object(ai_assistant, "_run_single_backend_query", side_effect=fake_claude_to_agy),
+        ):
+            out = ai_assistant.run_assistant_query("hello", backend_override="claude")
+        self.assertEqual(called, ["claude", "agy"])
+        self.assertTrue(out.startswith("[Auto-failover: claude -> agy]\n"))
+
+        # 3. Pre-flight quota check: Fable exhausted -> immediately uses claude (opus-5-5)
+        called.clear()
+        with (
+            mock.patch.object(
+                ai_assistant,
+                "_read_magpie_quota_snapshot",
+                return_value={"claude_5h_used": 40.0, "claude_7d_used": 60.0, "claude_fable_used": 100.0},
+            ),
+            mock.patch.object(ai_assistant.shutil, "which", return_value="/usr/bin/fake"),
+            mock.patch.object(
+                ai_assistant,
+                "_run_single_backend_query",
+                side_effect=lambda b, *a, **k: (called.append(b), "opus ok")[1],
+            ),
+        ):
+            out = ai_assistant.run_assistant_query("hello", backend_override="claude-fable")
+        self.assertEqual(called, ["claude"])
+        self.assertTrue(out.startswith("[Auto-failover: claude-fable -> claude]\n"))
+
+        # 4. Non-quota error propagates without silent failover
+        called.clear()
+        with (
+            mock.patch.object(ai_assistant, "_read_magpie_quota_snapshot", return_value={}),
+            mock.patch.object(ai_assistant.shutil, "which", return_value="/usr/bin/fake"),
+            mock.patch.object(
+                ai_assistant,
+                "_run_single_backend_query",
+                side_effect=RuntimeError("unexpected crash"),
+            ),
+        ):
+            with self.assertRaises(RuntimeError):
+                ai_assistant.run_assistant_query("hello", backend_override="claude")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,15 @@ DEFAULT_WORKTREE_ROOT = Path("/tmp/ai-worktrees")
 DEFAULT_SANDBOX_HOME_ROOT = Path("/tmp/ai-homes")
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 MACHINE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+FABLE_ALIASES: tuple[str, ...] = (
+    "claude-fable",
+    "claude-fabel",
+    "claudefable",
+    "claudefabel",
+    "claude_fable",
+    "claude_fabel",
+    "fable",
+)
 REMOTE_PATH_EXPORT = (
     'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.nix-profile/bin:'
     '$HOME/.local/share/mise/shims:$HOME/.cargo/bin:/usr/local/bin:/opt/homebrew/bin:'
@@ -43,10 +53,120 @@ def normalize_machine(machine: str | None) -> str | None:
     return cleaned
 
 
+SKIP_SCAN_DIRS: frozenset[str] = frozenset(
+    {
+        "node_modules",
+        "vendor",
+        "target",
+        "dist",
+        "build",
+        "Pods",
+        "DerivedData",
+        "__pycache__",
+        "venv",
+        "copilot-worktrees",
+    }
+)
+REMOTE_RESOLVE_REPO_SH = r"""
+if [ -d "$REPO_ARG" ]; then
+  CANDIDATE="$REPO_ARG"
+elif [ -d "$HOME/workspace/$REPO_ARG" ] && [ -e "$HOME/workspace/$REPO_ARG/.git" ]; then
+  CANDIDATE="$HOME/workspace/$REPO_ARG"
+else
+  WS="$HOME/workspace"
+  LOWER_ARG=$(printf '%s' "$REPO_ARG" | tr '[:upper:]' '[:lower:]')
+  CANDIDATE=""
+  MATCHES=""
+  COUNT=0
+  if [ -d "$WS" ]; then
+    while IFS= read -r gitdir; do
+      [ -z "$gitdir" ] && continue
+      dir="${gitdir%/.git}"
+      rel="${dir#"$WS"/}"
+      bn="$(basename "$dir")"
+      lrel="$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')"
+      lbn="$(printf '%s' "$bn" | tr '[:upper:]' '[:lower:]')"
+      if [ "$lrel" = "$LOWER_ARG" ]; then
+        CANDIDATE="$dir"
+        COUNT=1
+        break
+      fi
+      if [ "$lbn" = "$LOWER_ARG" ]; then
+        CANDIDATE="$dir"
+        MATCHES="${MATCHES:+$MATCHES, }$rel"
+        COUNT=$((COUNT + 1))
+      fi
+    done < <(find "$WS" -maxdepth 5 \
+      \( -name '.*' ! -name '.git' -o -name node_modules -o -name vendor -o -name Pods -o -name DerivedData -o -name target -o -name dist -o -name build -o -name copilot-worktrees \) -prune \
+      -o -name .git -type d -print -prune 2>/dev/null)
+  fi
+  if [ "$COUNT" -gt 1 ]; then
+    echo "Ambiguous repository '$REPO_ARG' on remote host; specify relative path: $MATCHES" >&2
+    exit 1
+  elif [ -z "$CANDIDATE" ]; then
+    echo "Repository not found on remote host: $REPO_ARG" >&2
+    exit 1
+  fi
+fi
+"""
+
+
+def _search_workspace_repo(repo_arg: str, max_depth: int = 4) -> Path | None:
+    cleaned = repo_arg.strip().rstrip("/")
+    if not cleaned or cleaned.startswith("/") or ".." in cleaned.split("/"):
+        return None
+    raw_roots = os.environ.get("AI_WORKSPACE_ROOT", str(Path.home() / "workspace"))
+    roots = [Path(p.strip()).expanduser().resolve() for p in raw_roots.split(os.pathsep) if p.strip()]
+    catalog: list[tuple[str, Path]] = []
+
+    def _walk(root: Path, cur: Path, depth: int) -> None:
+        if depth > max_depth:
+            return
+        try:
+            entries = sorted(cur.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name in SKIP_SCAN_DIRS:
+                continue
+            try:
+                if not entry.is_dir():
+                    continue
+                resolved = entry.resolve()
+                resolved.relative_to(root)
+            except (OSError, ValueError):
+                continue
+            if (resolved / ".git").is_dir():
+                catalog.append((resolved.relative_to(root).as_posix(), resolved))
+                continue
+            if depth < max_depth:
+                _walk(root, resolved, depth + 1)
+
+    for root in roots:
+        if root.is_dir():
+            _walk(root, root, 1)
+
+    lowered = cleaned.lower()
+    for rel, path in catalog:
+        if rel == cleaned or rel.lower() == lowered:
+            return path
+    if "/" not in cleaned:
+        matches = [(rel, path) for rel, path in catalog if rel.rsplit("/", 1)[-1].lower() == lowered]
+        if len(matches) == 1:
+            return matches[0][1]
+        if len(matches) > 1:
+            opts = ", ".join(rel for rel, _ in matches)
+            raise ValueError(f"Ambiguous repository {cleaned!r}; specify relative path: {opts}")
+    return None
+
+
 def resolve_main_repo(repo_path: Path) -> Path:
     resolved = repo_path.expanduser().resolve()
     if not resolved.is_dir():
-        raise ValueError(f"Repository path is not a directory: {resolved}")
+        found = _search_workspace_repo(str(repo_path))
+        if found is None:
+            raise ValueError(f"Repository path is not a directory: {resolved}")
+        resolved = found
     common_dir = subprocess.check_output(
         ["git", "-C", str(resolved), "rev-parse", "--path-format=absolute", "--git-common-dir"],
         text=True,
@@ -91,24 +211,146 @@ def find_task_worktree(
     return None
 
 
-def agent_command(agent: str, prompt: str | None) -> list[str]:
-    if agent == "claude":
+def normalize_agent_name(agent: str) -> str:
+    cleaned = agent.strip().lower()
+    if cleaned in FABLE_ALIASES:
+        return "claude-fable"
+    return cleaned
+
+
+def _window_reset_passed(resets_at: str | None) -> bool:
+    if not resets_at or not isinstance(resets_at, str):
+        return False
+    try:
+        dt = datetime.fromisoformat(resets_at.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return False
+        return datetime.now(dt.tzinfo) >= dt
+    except ValueError:
+        return False
+
+
+def read_local_quota_snapshot(quotas_path: Path | None = None) -> dict[str, float]:
+    path = quotas_path or Path(
+        os.environ.get("MAGPIE_QUOTAS_FILE", str(Path.home() / ".config" / "magpie" / "quotas.json"))
+    )
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+
+    snapshot: dict[str, float] = {}
+    for key, entry in raw.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        provider = key.split("/", 1)[0].strip().lower()
+        quota_obj = entry.get("quota")
+        if not isinstance(quota_obj, dict):
+            continue
+        windows = quota_obj.get("windows")
+        if not isinstance(windows, list):
+            continue
+        for win in windows:
+            if not isinstance(win, dict):
+                continue
+            wname = str(win.get("name") or "").strip()
+            wname_l = wname.lower()
+            used_val = win.get("used")
+            if not isinstance(used_val, (int, float)):
+                continue
+            used_f = 0.0 if _window_reset_passed(win.get("resetsAt")) else float(used_val)
+            metric_key: str | None = None
+            if provider == "claude":
+                if "fable" in wname_l:
+                    metric_key = "claude_fable_used"
+                elif "5 hour" in wname_l or "5h" in wname_l:
+                    metric_key = "claude_5h_used"
+                elif ("7 day" in wname_l or "7d" in wname_l) and "·" not in wname:
+                    metric_key = "claude_7d_used"
+            elif provider == "codex":
+                if "7 day" in wname_l or "7d" in wname_l:
+                    metric_key = "codex_7d_used"
+            if metric_key is not None:
+                if metric_key not in snapshot or used_f < snapshot[metric_key]:
+                    snapshot[metric_key] = used_f
+    return snapshot
+
+
+def resolve_task_agent_with_failover(
+    requested_agent: str,
+    *,
+    quota_snapshot: dict[str, float] | None = None,
+    agy_available: bool | None = None,
+) -> tuple[str, str | None]:
+    """Resolve effective agent following the quota-aware failover chain.
+
+    Default `claude`: claude (opus-5-5) -> agy -> codex (gpt-6.2-sol)
+    Explicit `claude-fable`: claude-fable -> claude (opus-5-5) -> agy -> codex (gpt-6.2-sol)
+    """
+    req = normalize_agent_name(requested_agent)
+    if req not in ("claude", "claude-fable"):
+        return (req, None)
+
+    snap = read_local_quota_snapshot() if quota_snapshot is None else quota_snapshot
+    has_agy = (shutil.which("agy") is not None) if agy_available is None else agy_available
+    c5 = snap.get("claude_5h_used")
+    c7 = snap.get("claude_7d_used")
+    cf = snap.get("claude_fable_used")
+
+    general_reason: str | None = None
+    if c5 is not None and c5 >= 100.0:
+        general_reason = f"Claude 5h quota exhausted ({c5:.0f}%)"
+    elif c7 is not None and c7 >= 100.0:
+        general_reason = f"Claude 7d quota exhausted ({c7:.0f}%)"
+
+    if req == "claude":
+        if general_reason is None:
+            return ("claude", None)
+        if has_agy:
+            return ("agy", f"{general_reason}; failing over claude -> agy")
+        return ("codex", f"{general_reason} and agy unavailable; failing over claude -> codex")
+
+    if general_reason is None:
+        if cf is not None and cf >= 100.0:
+            return (
+                "claude",
+                f"Claude Fable 7d quota exhausted ({cf:.0f}%); failing over claude-fable -> claude (opus-5-5)",
+            )
+        return ("claude-fable", None)
+    if has_agy:
+        return ("agy", f"{general_reason}; failing over claude-fable -> agy")
+    return ("codex", f"{general_reason} and agy unavailable; failing over claude-fable -> codex")
+
+
+def agent_command(agent: str, prompt: str | None, *, remote: bool = False) -> list[str]:
+    norm = normalize_agent_name(agent)
+    if norm == "claude":
         cmd = ["claude", "--dangerously-skip-permissions"]
         if prompt:
             cmd.append(prompt)
         return cmd
-    if agent == "agy":
+    if norm == "claude-fable":
+        model = "hub/group/claude-fable" if remote else "group/claude-fable"
+        cmd = ["claude", "--model", model, "--dangerously-skip-permissions"]
+        if prompt:
+            cmd.append(prompt)
+        return cmd
+    if norm == "agy":
         # Official Antigravity CLI uses direct 1st-party Google auth + built-in --sandbox.
         cmd = ["agy", "--sandbox", "--dangerously-skip-permissions"]
         if prompt:
             cmd.extend(["-i", prompt])
         return cmd
-    if agent == "gemini":
+    if norm == "gemini":
         cmd = ["gemini", "--yolo"]
         if prompt:
             cmd.extend(["-i", prompt])
         return cmd
-    if agent == "codex":
+    if norm == "codex":
         # Codex inside herdr-core MUST use --no-daemon so commands stay tracked inside hc.
         cmd = ["codex", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox"]
         if prompt:
@@ -192,20 +434,7 @@ TASK_ID={shlex.quote(task_id)}
 BRANCH={shlex.quote(branch)}
 WT_ROOT={shlex.quote(worktree_root)}
 BASE_REF={base_q}
-
-if [ -d "$REPO_ARG" ]; then
-  CANDIDATE="$REPO_ARG"
-elif [ -d "$HOME/workspace/$REPO_ARG" ]; then
-  CANDIDATE="$HOME/workspace/$REPO_ARG"
-else
-  MATCH=$(find "$HOME/workspace" -maxdepth 1 -mindepth 1 -type d -iname "$REPO_ARG" 2>/dev/null | head -n 1 || true)
-  if [ -n "$MATCH" ]; then
-    CANDIDATE="$MATCH"
-  else
-    echo "Repository not found on remote host: $REPO_ARG" >&2
-    exit 1
-  fi
-fi
+{REMOTE_RESOLVE_REPO_SH}
 
 COMMON_DIR=$(git -C "$CANDIDATE" rev-parse --path-format=absolute --git-common-dir)
 if [ "$(basename "$COMMON_DIR")" = ".git" ]; then
@@ -269,8 +498,14 @@ def _cmd_start_remote(args: argparse.Namespace, machine: str, task_id: str) -> i
     wt = meta["worktree"]
     term_name = terminal_name_for(task_id)
 
-    if args.agent == "agy":
-        agy_args = agent_command(args.agent, args.prompt)
+    requested_agent = normalize_agent_name(args.agent)
+    effective_agent, failover_reason = resolve_task_agent_with_failover(
+        requested_agent,
+        agy_available=bool(meta.get("agy_bin")),
+    )
+
+    if effective_agent == "agy":
+        agy_args = agent_command(effective_agent, args.prompt, remote=True)
         agy_bin = meta.get("agy_bin", "")
         isolation = "git-worktree+agy-sandbox"
         if agy_bin:
@@ -281,7 +516,12 @@ def _cmd_start_remote(args: argparse.Namespace, machine: str, task_id: str) -> i
             remote_argv = ["bash", "-lc", f"{REMOTE_PATH_EXPORT}; exec {quoted_cmd}"]
     else:
         sandbox_bin = meta.get("sandbox_bin") or "$HOME/.local/bin/ai-sandbox"
-        inner_parts = [sandbox_bin, repo_root, wt, *agent_command(args.agent, args.prompt)]
+        inner_parts = [
+            sandbox_bin,
+            repo_root,
+            wt,
+            *agent_command(effective_agent, args.prompt, remote=True),
+        ]
         isolation = "remote-sandbox+git-worktree"
         quoted_cmd = " ".join(shlex.quote(p) for p in inner_parts)
         remote_argv = ["bash", "-lc", f"{REMOTE_PATH_EXPORT}; exec {quoted_cmd}"]
@@ -307,7 +547,7 @@ def _cmd_start_remote(args: argparse.Namespace, machine: str, task_id: str) -> i
         "--label",
         f"task={task_id}",
         "--label",
-        f"agent={args.agent}",
+        f"agent={effective_agent}",
         "--label",
         f"worktree={wt}",
         "--",
@@ -323,9 +563,12 @@ def _cmd_start_remote(args: argparse.Namespace, machine: str, task_id: str) -> i
         "repo_name": repo_name,
         "worktree": wt,
         "branch": branch_name_for(task_id),
-        "agent": args.agent,
+        "agent": effective_agent,
+        "requested_agent": requested_agent,
         "isolation": isolation,
     }
+    if failover_reason:
+        payload["failover_reason"] = failover_reason
     if args.json:
         print(json.dumps(payload, ensure_ascii=False))
     else:
@@ -334,6 +577,9 @@ def _cmd_start_remote(args: argparse.Namespace, machine: str, task_id: str) -> i
         print(f"  repo:     {repo_root}")
         print(f"  worktree: {wt}")
         print(f"  branch:   {payload['branch']}")
+        print(f"  agent:    {effective_agent}")
+        if failover_reason:
+            print(f"  failover: {failover_reason}")
         print(f"  attach:   hc attach {full_term}")
     return 0
 
@@ -347,13 +593,21 @@ def cmd_start(args: argparse.Namespace) -> int:
     repo_root = resolve_main_repo(Path(args.repo))
     wt = ensure_worktree(repo_root, task_id, Path(args.worktree_root), args.base)
 
-    if args.agent == "agy":
+    requested_agent = normalize_agent_name(args.agent)
+    effective_agent, failover_reason = resolve_task_agent_with_failover(requested_agent)
+
+    if effective_agent == "agy":
         # Dual-track: run official agy directly inside the isolated worktree with its built-in --sandbox.
-        inner_cmd = agent_command(args.agent, args.prompt)
+        inner_cmd = agent_command(effective_agent, args.prompt, remote=False)
         isolation = "git-worktree+agy-sandbox"
     else:
         sandbox_bin = shutil.which("ai-sandbox") or str(Path.home() / "bin" / "ai-sandbox.sh")
-        inner_cmd = [sandbox_bin, str(repo_root), str(wt), *agent_command(args.agent, args.prompt)]
+        inner_cmd = [
+            sandbox_bin,
+            str(repo_root),
+            str(wt),
+            *agent_command(effective_agent, args.prompt, remote=False),
+        ]
         isolation = "bwrap+git-worktree"
 
     if args.foreground:
@@ -384,7 +638,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         "--label",
         f"task={task_id}",
         "--label",
-        f"agent={args.agent}",
+        f"agent={effective_agent}",
         "--label",
         f"worktree={wt}",
         "--",
@@ -399,9 +653,12 @@ def cmd_start(args: argparse.Namespace) -> int:
         "repo_name": repo_root.name,
         "worktree": str(wt),
         "branch": branch_name_for(task_id),
-        "agent": args.agent,
+        "agent": effective_agent,
+        "requested_agent": requested_agent,
         "isolation": isolation,
     }
+    if failover_reason:
+        payload["failover_reason"] = failover_reason
     if args.json:
         print(json.dumps(payload, ensure_ascii=False))
     else:
@@ -409,6 +666,9 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"  repo:     {repo_root}")
         print(f"  worktree: {wt}")
         print(f"  branch:   {payload['branch']}")
+        print(f"  agent:    {effective_agent}")
+        if failover_reason:
+            print(f"  failover: {failover_reason}")
         print(f"  attach:   hc attach {term_name}")
     return 0
 
@@ -558,11 +818,8 @@ REPO_ARG={shlex.quote(args.repo)}
 TASK_ID={shlex.quote(task_id)}
 BRANCH={shlex.quote(branch)}
 WT_ROOT={shlex.quote(args.worktree_root)}
-if [ -d "$REPO_ARG" ]; then
-  REPO_ROOT=$(cd "$REPO_ARG" && pwd -P)
-else
-  REPO_ROOT=$(cd "$HOME/workspace/$REPO_ARG" && pwd -P)
-fi
+{REMOTE_RESOLVE_REPO_SH}
+REPO_ROOT=$(cd "$CANDIDATE" && pwd -P)
 REPO_NAME=$(basename "$REPO_ROOT")
 WT_ROOT_REAL=$(cd "$WT_ROOT" 2>/dev/null && pwd -P || echo "$WT_ROOT")
 WT="$WT_ROOT_REAL/$REPO_NAME-$TASK_ID"
@@ -614,11 +871,8 @@ TASK_ID={shlex.quote(task_id)}
 BRANCH={shlex.quote(branch)}
 WT_ROOT={shlex.quote(args.worktree_root)}
 HOME_ROOT={shlex.quote(args.sandbox_home_root)}
-if [ -d "$REPO_ARG" ]; then
-  REPO_ROOT=$(cd "$REPO_ARG" && pwd -P)
-else
-  REPO_ROOT=$(cd "$HOME/workspace/$REPO_ARG" && pwd -P)
-fi
+{REMOTE_RESOLVE_REPO_SH}
+REPO_ROOT=$(cd "$CANDIDATE" && pwd -P)
 REPO_NAME=$(basename "$REPO_ROOT")
 WT_ROOT_REAL=$(cd "$WT_ROOT" 2>/dev/null && pwd -P || echo "$WT_ROOT")
 WT="$WT_ROOT_REAL/$REPO_NAME-$TASK_ID"
@@ -674,7 +928,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("repo", help="Path or workspace name of the target Git repository.")
     p_start.add_argument("task_id", help="Short task identifier (branch becomes ai/<task_id>).")
     p_start.add_argument("--on", default=None, help="Target Herdr machine (e.g. laptop, imac).")
-    p_start.add_argument("--agent", choices=("claude", "agy", "gemini", "codex"), default="claude")
+    p_start.add_argument(
+        "--agent",
+        type=normalize_agent_name,
+        choices=("claude", "claude-fable", "agy", "gemini", "codex"),
+        default="claude",
+    )
     p_start.add_argument("--prompt", default=None, help="Initial task prompt.")
     p_start.add_argument("--base", default=None, help="Optional base git ref.")
     p_start.add_argument("--worktree-root", default=str(DEFAULT_WORKTREE_ROOT))

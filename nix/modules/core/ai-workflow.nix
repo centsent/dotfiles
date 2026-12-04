@@ -76,7 +76,7 @@ let
       WHISPER_DEVICE=cuda
       WHISPER_COMPUTE_TYPE=float16
 
-      # Default Q&A backend: claude | agy | gemini | codex | http (switchable in Telegram via /claude, /agy, /gemini, /codex, /agent)
+      # Default Q&A backend: claude | claude-fable | agy | gemini | codex | http (switchable in Telegram via /claude, /fable, /agy, /gemini, /codex, /agent)
       ASSISTANT_BACKEND=claude
       MAGPIE_GATEWAY_URL=http://127.0.0.1:3425
 
@@ -152,11 +152,24 @@ in
     "herdr-core/templates/claude-coder.md".text = ''
       ---
       name: claude-coder
-      description: Main coding agent routed through local Magpie (Claude Max primary with automatic failover)
+      description: Main coding agent routed through local Magpie (Claude Opus 5.5 primary; no silent Fable/Codex failover)
       command: claude
       ---
 
       You are running in a persistent Herdr terminal on the Gentoo AI hub.
+      - Inspect CodeGraph first when `.codegraph/` is present.
+      - Prefer small, verified commits on an isolated branch; never `git push` without explicit confirmation.
+      - Report concise results and verification output when finished or blocked.
+    '';
+
+    "herdr-core/templates/claude-fable.md".text = ''
+      ---
+      name: claude-fable
+      description: Explicit Claude Fable 5.2 coding agent (falls back to Claude Opus 5.5 in Magpie when 7d Fable quota is exhausted)
+      command: claude --model group/claude-fable --dangerously-skip-permissions
+      ---
+
+      You are running in a persistent Herdr terminal on the Gentoo AI hub with explicit Claude Fable 5.2 routing.
       - Inspect CodeGraph first when `.codegraph/` is present.
       - Prefer small, verified commits on an isolated branch; never `git push` without explicit confirmation.
       - Report concise results and verification output when finished or blocked.

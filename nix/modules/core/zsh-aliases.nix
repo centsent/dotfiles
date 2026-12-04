@@ -160,9 +160,21 @@
       AGY_CLI_OSC7501=on command "$bin" "''${default_flags[@]}" "$@"
     }
 
+    _claude_fable_group() {
+      emulate -L zsh
+      if (( $+commands[magpie] )) && command magpie models 2>/dev/null | command grep 'hub/group/claude-fable' >/dev/null 2>&1; then
+        print -r -- "hub/group/claude-fable"
+      else
+        print -r -- "group/claude-fable"
+      fi
+    }
+
     agy() { _hc_interactive_agent agy agy -- "$@"; }
     agyf() { _hc_interactive_agent agy agy --dangerously-skip-permissions -- "$@"; }
     claudef() { _hc_interactive_agent claude claude --dangerously-skip-permissions -- "$@"; }
+    claudefable() { _hc_interactive_agent claude-fable claude --model "$(_claude_fable_group)" --dangerously-skip-permissions -- "$@"; }
+    claude-fable() { claudefable "$@"; }
+    claude-fabel() { claudefable "$@"; }
     codexf() { _hc_interactive_agent codex codex --no-daemon --dangerously-bypass-approvals-and-sandbox -- "$@"; }
   '';
 }
