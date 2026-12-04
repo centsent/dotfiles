@@ -7,6 +7,8 @@ Requires nix, zsh, and git. The dotfiles-git-commit executable is mocked; no AI 
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shlex
 import subprocess
 import sys
@@ -147,6 +149,127 @@ class GitAliasesTest(unittest.TestCase):
                     call["args"],
                     ["--mode", expected_mode, "--repo", str(worktree)],
                 )
+
+
+class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        nix_dir = Path(__file__).resolve().parents[1]
+        config = json.loads(subprocess.check_output([
+            "nix", "eval", "--impure", "--json", "--expr",
+            "(import ./modules/core/zsh-aliases.nix {}).programs.zsh",
+        ], cwd=nix_dir, text=True))
+        cls.source = "\n".join(
+            f"alias {name}={shlex.quote(value)}"
+            for name, value in config.get("shellAliases", {}).items()
+        ) + "\n" + config.get("initContent", "") + "\n"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="zsh-herdr-")
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve()
+        self.work = self.base / "DemoRepo"
+        self.work.mkdir()
+        self.calls = self.base / "agent_calls.jsonl"
+        self.mock_bin = self.base / "bin"
+        self.mock_bin.mkdir()
+
+        mock_hc = self.mock_bin / "hc"
+        mock_hc.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "args = sys.argv[1:]\n"
+            "with open(os.environ['AGENT_TEST_CALLS'], 'a') as f:\n"
+            "    f.write(json.dumps({'tool': 'hc', 'args': args}) + '\\n')\n"
+            "if args[:2] == ['ls', '--json']:\n"
+            "    print(json.dumps({'terminals': []}))\n"
+            "elif args and args[0] == 'run':\n"
+            "    print(json.dumps({'address': 't42', 'name': 'agy-demorepo'}))\n"
+            "sys.exit(0)\n"
+        )
+        mock_hc.chmod(0o755)
+
+        mock_agy = self.mock_bin / "agy"
+        mock_agy.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "with open(os.environ['AGENT_TEST_CALLS'], 'a') as f:\n"
+            "    f.write(json.dumps({'tool': 'agy', 'args': sys.argv[1:]}) + '\\n')\n"
+            "sys.exit(0)\n"
+        )
+        mock_agy.chmod(0o755)
+
+        self.env = {
+            **os.environ,
+            "PATH": str(self.mock_bin) + os.pathsep + os.environ["PATH"],
+            "AGENT_TEST_CALLS": str(self.calls),
+        }
+        self.env.pop("HC_TERMINAL_ID", None)
+        self.env.pop("HC_BYPASS", None)
+
+    def read_calls(self):
+        if not self.calls.exists():
+            return []
+        return [json.loads(line) for line in self.calls.read_text().splitlines()]
+
+    def run_in_pty(self, script: str, extra_env: dict[str, str] | None = None) -> int:
+        script_file = self.base / "pty_run.zsh"
+        script_file.write_text(self.source + script + "\n")
+        master_fd, slave_fd = pty.openpty()
+        env = {**self.env, **(extra_env or {})}
+        proc = subprocess.Popen(
+            ["zsh", "-f", str(script_file)],
+            cwd=self.work,
+            env=env,
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+        try:
+            while True:
+                ready, _, _ = select.select([master_fd], [], [], 0.2)
+                if ready:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                        if not chunk:
+                            break
+                    except OSError:
+                        break
+                elif proc.poll() is not None:
+                    break
+            return proc.wait(timeout=10)
+        finally:
+            os.close(master_fd)
+
+    def test_interactive_pty_agyf_runs_through_herdr_and_attaches(self):
+        rc = self.run_in_pty("agyf")
+        self.assertEqual(rc, 0)
+        calls = self.read_calls()
+        self.assertTrue(any(c["tool"] == "hc" and c["args"][0] == "run" for c in calls), calls)
+        run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
+        self.assertIn("--bg", run_call["args"])
+        self.assertIn("--keep", run_call["args"])
+        self.assertIn("agy-demorepo", run_call["args"])
+        self.assertEqual(run_call["args"][-2:], ["agy", "--dangerously-skip-permissions"])
+        self.assertEqual(calls[-1], {"tool": "hc", "args": ["attach", "t42"]})
+
+    def test_oneshot_subcommand_and_bypass_invoke_agy_directly(self):
+        for label, cmd, extra_env in (
+            ("print_flag", 'agy -p "hello"', None),
+            ("usage_subcmd", "agy usage", None),
+            ("inside_herdr", "agyf", {"HC_TERMINAL_ID": "t9"}),
+            ("explicit_bypass", "agyf", {"HC_BYPASS": "1"}),
+        ):
+            with self.subTest(case=label):
+                if self.calls.exists():
+                    self.calls.unlink()
+                rc = self.run_in_pty(cmd, extra_env=extra_env)
+                self.assertEqual(rc, 0)
+                calls = self.read_calls()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertEqual(calls[0]["tool"], "agy")
 
 
 if __name__ == "__main__":
