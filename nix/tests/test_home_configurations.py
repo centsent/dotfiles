@@ -52,6 +52,10 @@ class HomeConfigurationsTest(unittest.TestCase):
                 self.assertIn("dotfiles-tools-sync", config["packages"])
                 self.assertIn("dotfiles-doom-sync", config["packages"])
                 self.assertIn("dotfiles-git-commit", config["packages"])
+                self.assertIn("ai-sandbox", config["packages"])
+                self.assertIn("ai-task", config["packages"])
+                self.assertIn("ai-assistant-sync", config["packages"])
+                self.assertIn("ai-assistant-run", config["packages"])
                 for script in config["activation"].values():
                     for command in (
                         "mise install",
@@ -60,6 +64,7 @@ class HomeConfigurationsTest(unittest.TestCase):
                         "doom sync",
                         "ollama pull",
                         "ollama create",
+                        "uv pip install",
                     ):
                         self.assertNotIn(command, script)
                 self.assertEqual(config["tmuxPlugins"], 0)
