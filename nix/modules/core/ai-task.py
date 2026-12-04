@@ -151,15 +151,26 @@ def _require_hc() -> str:
     return hc_bin
 
 
-def _hc_exec_remote(machine: str, script: str, *, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _hc_exec_remote(
+    machine: str,
+    script: str,
+    *,
+    check: bool = True,
+    timeout: int = 60,
+) -> subprocess.CompletedProcess[str]:
     hc_bin = _require_hc()
     full_script = f"set -euo pipefail\n{REMOTE_PATH_EXPORT}\n{script}"
-    proc = subprocess.run(
-        [hc_bin, "exec", "--on", machine, f"bash -lc {shlex.quote(full_script)}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [hc_bin, "exec", "--on", machine, f"bash -lc {shlex.quote(full_script)}"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"Remote command on '{machine}' timed out after {timeout}s.") from exc
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
         raise ValueError(f"Remote command on '{machine}' failed: {detail[:500]}")
