@@ -907,6 +907,88 @@ def _run_agy_via_herdr(
             subprocess.run([hc_bin, "rm", term_name], capture_output=True, check=False)
 
 
+def _is_transient_telegram_error(exc: BaseException) -> bool:
+    transient_names = {
+        "TimedOut",
+        "NetworkError",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "WriteTimeout",
+        "PoolTimeout",
+        "RemoteProtocolError",
+        "ConnectError",
+    }
+    for cls in type(exc).__mro__:
+        if cls.__name__ in transient_names:
+            return True
+    return False
+
+
+async def retry_telegram_call(
+    coro_factory: Any,
+    *,
+    attempts: int = 3,
+    base_delay: float = 1.0,
+) -> Any:
+    last_exc: BaseException | None = None
+    total = max(1, attempts)
+    for idx in range(total):
+        try:
+            return await coro_factory()
+        except Exception as exc:
+            last_exc = exc
+            if not _is_transient_telegram_error(exc) or idx + 1 >= total:
+                raise
+            delay = base_delay * (2**idx)
+            LOGGER.warning(
+                "Transient Telegram API error (%s: %s); retry %d/%d in %.1fs",
+                type(exc).__name__,
+                exc,
+                idx + 1,
+                total,
+                delay,
+            )
+            await asyncio.sleep(delay)
+    assert last_exc is not None
+    raise last_exc
+
+
+def build_telegram_request(*, read_timeout: float = 30.0) -> Any:
+    import httpx  # type: ignore[import-not-found]
+    from telegram.request import HTTPXRequest  # type: ignore[import-not-found]
+
+    connect_timeout = float(os.environ.get("TELEGRAM_CONNECT_TIMEOUT_SEC", "20.0"))
+    write_timeout = float(os.environ.get("TELEGRAM_WRITE_TIMEOUT_SEC", "30.0"))
+    pool_timeout = float(os.environ.get("TELEGRAM_POOL_TIMEOUT_SEC", "15.0"))
+    force_ipv4 = os.environ.get("TELEGRAM_FORCE_IPV4", "1").strip().lower() not in (
+        "0",
+        "false",
+        "off",
+        "no",
+    )
+    limits = httpx.Limits(
+        max_connections=64,
+        max_keepalive_connections=16,
+        keepalive_expiry=25.0,
+    )
+    transport_kwargs: dict[str, Any] = {
+        "retries": 3,
+        "limits": limits,
+    }
+    if force_ipv4:
+        transport_kwargs["local_address"] = "0.0.0.0"
+    transport = httpx.AsyncHTTPTransport(**transport_kwargs)
+    return HTTPXRequest(
+        connection_pool_size=64,
+        connect_timeout=connect_timeout,
+        read_timeout=read_timeout,
+        write_timeout=write_timeout,
+        pool_timeout=pool_timeout,
+        media_write_timeout=60.0,
+        httpx_kwargs={"transport": transport},
+    )
+
+
 def run_assistant_query(
     prompt: str,
     *,
@@ -914,8 +996,10 @@ def run_assistant_query(
     backend_override: str | None = None,
 ) -> str:
     backend = (backend_override or os.environ.get("ASSISTANT_BACKEND", "claude")).strip().lower()
-    timeout = int(os.environ.get("ASSISTANT_TIMEOUT_SEC", "120"))
+    timeout = int(os.environ.get("ASSISTANT_TIMEOUT_SEC", "300"))
     system_prompt = CONFIRMED_SYSTEM_PROMPT if allow_high_risk else READONLY_SYSTEM_PROMPT
+    ws_root = _workspace_root_path()
+    query_cwd = str(ws_root) if ws_root.is_dir() else None
 
     if backend == "http":
         return _run_http_backend(prompt, system_prompt, timeout)
@@ -935,7 +1019,22 @@ def run_assistant_query(
         ]
         if not allow_high_risk:
             cmd.extend(["--disallowedTools", "Bash,Edit,Write,NotebookEdit"])
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                cwd=query_cwd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"claude timed out after {timeout}s in one-shot Q&A mode. "
+                "Tip: for coding or multi-step repo tasks, use /task [@machine] <repo> claude <prompt> "
+                "so it runs asynchronously in Herdr."
+            ) from exc
         out = (proc.stdout or "").strip()
         if proc.returncode != 0 and not out:
             err = (proc.stderr or "").strip()
@@ -977,7 +1076,22 @@ def run_assistant_query(
                 "-p",
                 full_prompt,
             ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=agy_timeout + 15, check=False)
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                cwd=query_cwd,
+                capture_output=True,
+                text=True,
+                timeout=agy_timeout + 15,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"agy timed out after {agy_timeout}s in one-shot Q&A mode. "
+                "Tip: for coding or multi-step repo tasks, use /task [@machine] <repo> agy <prompt> "
+                "so it runs asynchronously in Herdr."
+            ) from exc
         out = (proc.stdout or "").strip()
         if proc.returncode != 0 and not out:
             err = (proc.stderr or "").strip()
@@ -991,13 +1105,22 @@ def run_assistant_query(
                 prompt, system_prompt, timeout, model_override=AGENT_DEFAULT_HTTP_MODELS["gemini"]
             )
         full_prompt = f"{system_prompt}\n\nUser request:\n{prompt}"
-        proc = subprocess.run(
-            [gemini_bin, "-p", full_prompt],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [gemini_bin, "-p", full_prompt],
+                stdin=subprocess.DEVNULL,
+                cwd=query_cwd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"gemini timed out after {timeout}s in one-shot Q&A mode. "
+                "Tip: for coding or multi-step repo tasks, use /task [@machine] <repo> gemini <prompt> "
+                "so it runs asynchronously in Herdr."
+            ) from exc
         out = (proc.stdout or "").strip()
         if proc.returncode != 0 and not out:
             err = (proc.stderr or "").strip()
@@ -1025,7 +1148,22 @@ def run_assistant_query(
                 str(out_file),
                 full_prompt,
             ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    cwd=query_cwd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    f"codex timed out after {timeout}s in one-shot Q&A mode. "
+                    "Tip: for coding or multi-step repo tasks, use /task [@machine] <repo> codex <prompt> "
+                    "so it runs asynchronously in Herdr."
+                ) from exc
             out = out_file.read_text(encoding="utf-8").strip() if out_file.is_file() else ""
             if not out:
                 out = (proc.stdout or "").strip()
@@ -1066,12 +1204,18 @@ def start_sandbox_coding_task(
             "--json",
         ]
     )
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        target = f" on @{machine}" if machine else ""
+        raise RuntimeError(f"Timed out starting sandbox task{target} after 90s.") from exc
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
         raise RuntimeError(f"Failed to start sandbox task: {detail[:500]}")
@@ -1560,9 +1704,27 @@ def run_bot() -> int:
             return None
         return uid
 
-    async def send_long(reply_fn: Any, text: str) -> None:
-        for chunk in _split_telegram_chunks(text):
-            await reply_fn(chunk)
+    async def safe_reply(target_msg: Any, text: str, **kwargs: Any) -> Any:
+        return await retry_telegram_call(lambda: target_msg.reply_text(text, **kwargs))
+
+    async def safe_edit(target_msg: Any, text: str, **kwargs: Any) -> Any:
+        return await retry_telegram_call(lambda: target_msg.edit_text(text, **kwargs))
+
+    async def try_delete(target_msg: Any) -> None:
+        if target_msg is None:
+            return
+        try:
+            await retry_telegram_call(lambda: target_msg.delete(), attempts=2, base_delay=0.5)
+        except Exception:
+            LOGGER.debug("Ignoring failed status message deletion", exc_info=True)
+
+    async def send_long(reply_fn: Any, text: str, *, reply_markup: Any = None) -> None:
+        chunks = _split_telegram_chunks(text)
+        for idx, chunk in enumerate(chunks):
+            if reply_markup is not None and idx == len(chunks) - 1:
+                await retry_telegram_call(lambda c=chunk: reply_fn(c, reply_markup=reply_markup))
+            else:
+                await retry_telegram_call(lambda c=chunk: reply_fn(c))
 
     async def monitor_herdr_task_and_notify(
         bot: Any,
@@ -1645,16 +1807,22 @@ def run_bot() -> int:
                 chunks = _split_telegram_chunks(body)
                 for idx, chunk in enumerate(chunks):
                     markup = keyboard if idx == len(chunks) - 1 else None
-                    await bot.send_message(chat_id=chat_id, text=chunk, reply_markup=markup)
+                    await retry_telegram_call(
+                        lambda c=chunk, m=markup: bot.send_message(
+                            chat_id=chat_id, text=c, reply_markup=m
+                        )
+                    )
                 return
 
-            await bot.send_message(
-                chat_id=chat_id,
-                text=(
-                    f"⏱️ Sandbox task {task_id} (terminal {term_name}) has been running for over "
-                    f"{max_sec // 60} minutes; auto-watch stopped. "
-                    f"Use /peek {task_id} or `hc attach {term_name}` to inspect."
-                ),
+            await retry_telegram_call(
+                lambda: bot.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        f"⏱️ Sandbox task {task_id} (terminal {term_name}) has been running for over "
+                        f"{max_sec // 60} minutes; auto-watch stopped. "
+                        f"Use /peek {task_id} or `hc attach {term_name}` to inspect."
+                    ),
+                )
             )
         except asyncio.CancelledError:
             raise
@@ -1693,17 +1861,19 @@ def run_bot() -> int:
         )
         schedule_task_monitor(bot, chat_id, task_info)
         target_label = f"@{machine}" if machine else "@hub"
-        await reply_fn(
-            "🚀 Started isolated sandbox coding task:\n"
-            f"• Machine: {target_label}\n"
-            f"• Repo: {task_info['repo_name']}\n"
-            f"• Agent: {task_info['agent']}\n"
-            f"• Isolation: {task_info.get('isolation', 'sandbox+git-worktree')}\n"
-            f"• Branch: {task_info['branch']}\n"
-            f"• Task ID: {task_info['task_id']}\n"
-            f"• Herdr Terminal: {task_info['terminal']}\n"
-            f"You will be notified when the turn finishes or blocks. "
-            f"Use /peek {task_id}, /send {task_id} <msg>, or `hc attach {task_info['terminal']}`."
+        await retry_telegram_call(
+            lambda: reply_fn(
+                "🚀 Started isolated sandbox coding task:\n"
+                f"• Machine: {target_label}\n"
+                f"• Repo: {task_info['repo_name']}\n"
+                f"• Agent: {task_info['agent']}\n"
+                f"• Isolation: {task_info.get('isolation', 'sandbox+git-worktree')}\n"
+                f"• Branch: {task_info['branch']}\n"
+                f"• Task ID: {task_info['task_id']}\n"
+                f"• Herdr Terminal: {task_info['terminal']}\n"
+                f"You will be notified when the turn finishes or blocks. "
+                f"Use /peek {task_id}, /send {task_id} <msg>, or `hc attach {task_info['terminal']}`."
+            )
         )
 
     async def propose_or_start_task(
@@ -1716,8 +1886,15 @@ def run_bot() -> int:
         chat = update.effective_chat
         if message is None or chat is None:
             return
+        wait_msg: Any = None
         try:
             if req.machine:
+                try:
+                    wait_msg = await safe_reply(
+                        message, f"⏳ Checking repository {req.repo_name!r} on @{req.machine}..."
+                    )
+                except Exception:
+                    wait_msg = None
                 repo_ref, repo_name = await asyncio.to_thread(
                     resolve_remote_workspace_repo, req.machine, req.repo_name
                 )
@@ -1725,8 +1902,17 @@ def run_bot() -> int:
                 local_path = resolve_workspace_repo(req.repo_name)
                 repo_ref, repo_name = (str(local_path), local_path.name)
         except ValueError as exc:
-            await message.reply_text(f"❌ {exc}")
+            if wait_msg is not None:
+                try:
+                    await safe_edit(wait_msg, f"❌ {exc}")
+                    return
+                except Exception:
+                    pass
+            await safe_reply(message, f"❌ {exc}")
             return
+        finally:
+            if wait_msg is not None:
+                await try_delete(wait_msg)
 
         task_id = generate_telegram_task_id()
         require_confirm = os.environ.get("TASK_REQUIRE_CONFIRM", "1").strip().lower() not in (
@@ -1749,7 +1935,7 @@ def run_bot() -> int:
                 )
             except Exception as exc:
                 LOGGER.exception("Failed to start sandbox task")
-                await message.reply_text(f"❌ {exc}")
+                await safe_reply(message, f"❌ {exc}")
             return
 
         action = pending.create(
@@ -1784,7 +1970,8 @@ def run_bot() -> int:
         else:
             isolation_desc = "Bubblewrap + Git Worktree (no SSH/secrets, git push disabled)"
         machine_label = f"@{req.machine}" if req.machine else "@hub"
-        await message.reply_text(
+        await safe_reply(
+            message,
             "📦 Confirm isolated sandbox coding task?\n"
             f"• Machine: {machine_label}\n"
             f"• Repo: {repo_name}\n"
@@ -1808,11 +1995,13 @@ def run_bot() -> int:
         if message is None:
             return
 
+        effective_default = (agent_override or get_user_agent(user_id)).lower()
+        voice_task = parse_voice_task_intent(prompt, default_agent=effective_default)
+        if voice_task is not None:
+            await propose_or_start_task(update, context, user_id, voice_task)
+            return
+
         if agent_override is None:
-            voice_task = parse_voice_task_intent(prompt, default_agent=get_user_agent(user_id))
-            if voice_task is not None:
-                await propose_or_start_task(update, context, user_id, voice_task)
-                return
             detected_agent, cleaned_prompt = parse_agent_prefix(prompt)
             if detected_agent is not None:
                 agent_override = detected_agent
@@ -1836,7 +2025,8 @@ def run_bot() -> int:
                     ]
                 ]
             )
-            await message.reply_text(
+            await safe_reply(
+                message,
                 "⚠️ High-risk action detected. Confirmation required:\n"
                 f"• Agent: {chosen_agent}\n"
                 f"• Risk categories: {', '.join(reasons)}\n"
@@ -1846,12 +2036,17 @@ def run_bot() -> int:
             )
             return
 
-        if chosen_agent == "agy":
-            status_msg = await message.reply_text(
-                "⏳ [agy] Running in Herdr (check Herdr App or /tasks for live progress)..."
-            )
-        else:
-            status_msg = await message.reply_text(f"⏳ [{chosen_agent}] Processing...")
+        status_text = (
+            "⏳ [agy] Running in Herdr (check Herdr App or /tasks for live progress)..."
+            if chosen_agent == "agy"
+            else f"⏳ [{chosen_agent}] Processing..."
+        )
+        status_msg: Any = None
+        try:
+            status_msg = await safe_reply(message, status_text)
+        except Exception as exc:
+            LOGGER.warning("Failed to send processing status message (%s); continuing query", exc)
+
         try:
             answer = await asyncio.to_thread(
                 run_assistant_query,
@@ -1859,11 +2054,18 @@ def run_bot() -> int:
                 allow_high_risk=False,
                 backend_override=chosen_agent,
             )
-            await status_msg.delete()
+            await try_delete(status_msg)
             await send_long(message.reply_text, f"[{chosen_agent}]\n{answer}")
         except Exception as exc:
             LOGGER.exception("Assistant query failed")
-            await status_msg.edit_text(f"❌ [{chosen_agent}] Execution failed: {exc}")
+            err_text = f"❌ [{chosen_agent}] Execution failed: {exc}"
+            if status_msg is not None:
+                try:
+                    await safe_edit(status_msg, err_text)
+                    return
+                except Exception:
+                    pass
+            await safe_reply(message, err_text)
 
     def build_main_menu_keyboard() -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup(
@@ -2323,7 +2525,10 @@ def run_bot() -> int:
         query = update.callback_query
         if uid is None or query is None or not query.data:
             return
-        await query.answer()
+        try:
+            await retry_telegram_call(lambda: query.answer(), attempts=2, base_delay=0.5)
+        except Exception:
+            LOGGER.debug("Callback query.answer failed; continuing callback handling", exc_info=True)
         if ":" not in query.data:
             return
         verb, payload = query.data.split(":", 1)
@@ -2460,7 +2665,11 @@ def run_bot() -> int:
         if verb == "confirm":
             action = pending.consume(payload, uid)
             if action is None:
-                await query.edit_message_text("⌛ This confirmation request has expired or is unauthorized.")
+                await retry_telegram_call(
+                    lambda: query.edit_message_text(
+                        "⌛ This confirmation request has expired or is unauthorized."
+                    )
+                )
                 return
             if action.kind == "sandbox_task" and action.metadata:
                 repo_ref = action.metadata["repo"]
@@ -2469,10 +2678,15 @@ def run_bot() -> int:
                 machine = normalize_machine_name(action.metadata.get("machine"))
                 machine_label = f"@{machine}" if machine else "@hub"
                 chat_id = query.message.chat_id if query.message else uid
-                await query.edit_message_text(
-                    f"🚀 Launching sandbox task on {machine_label}: "
-                    f"{action.metadata['repo_name']} ({agent})..."
-                )
+                try:
+                    await retry_telegram_call(
+                        lambda: query.edit_message_text(
+                            f"🚀 Launching sandbox task on {machine_label}: "
+                            f"{action.metadata['repo_name']} ({agent})..."
+                        )
+                    )
+                except Exception as exc:
+                    LOGGER.warning("Failed to update launch confirmation message (%s); launching anyway", exc)
                 try:
                     reply_fn = (
                         query.message.reply_text
@@ -2492,13 +2706,18 @@ def run_bot() -> int:
                 except Exception as exc:
                     LOGGER.exception("Confirmed sandbox task launch failed")
                     if query.message:
-                        await query.message.reply_text(f"❌ Launch failed: {exc}")
+                        await safe_reply(query.message, f"❌ Launch failed: {exc}")
                 return
 
             chosen_agent = action.agent or get_user_agent(uid)
-            await query.edit_message_text(
-                f"⚙️ [{chosen_agent}] Confirmed. Running:\n{action.prompt[:400]}"
-            )
+            try:
+                await retry_telegram_call(
+                    lambda: query.edit_message_text(
+                        f"⚙️ [{chosen_agent}] Confirmed. Running:\n{action.prompt[:400]}"
+                    )
+                )
+            except Exception as exc:
+                LOGGER.warning("Failed to update confirmation message (%s); running anyway", exc)
             try:
                 answer = await asyncio.to_thread(
                     run_assistant_query,
@@ -2511,18 +2730,49 @@ def run_bot() -> int:
             except Exception as exc:
                 LOGGER.exception("Confirmed high-risk action failed")
                 if query.message:
-                    await query.message.reply_text(f"❌ [{chosen_agent}] Execution failed: {exc}")
+                    await safe_reply(query.message, f"❌ [{chosen_agent}] Execution failed: {exc}")
+
+    async def handle_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+        err = context.error
+        if update is None and err is not None and _is_transient_telegram_error(err):
+            LOGGER.warning("Transient Telegram polling error (%s): %s", type(err).__name__, err)
+            return
+        LOGGER.error("Unhandled Telegram update error", exc_info=err)
+        if isinstance(update, Update) and update.effective_message is not None:
+            uid = update.effective_user.id if update.effective_user else None
+            if is_authorized_user(uid, allowed_ids):
+                try:
+                    await retry_telegram_call(
+                        lambda: update.effective_message.reply_text(
+                            f"⚠️ Telegram request error: {err}"
+                        ),
+                        attempts=2,
+                        base_delay=1.0,
+                    )
+                except Exception:
+                    LOGGER.debug("Failed to notify user after unhandled error", exc_info=True)
 
     async def _post_init(application: Application) -> None:
         try:
             commands = [BotCommand(cmd, desc) for cmd, desc in BOT_COMMANDS]
-            await application.bot.set_my_commands(commands)
-            await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+            await retry_telegram_call(lambda: application.bot.set_my_commands(commands))
+            await retry_telegram_call(
+                lambda: application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+            )
             LOGGER.info("Registered %d Telegram bot menu commands", len(commands))
         except Exception as exc:
             LOGGER.warning("Failed to register Telegram bot menu commands: %s", exc)
 
-    app = Application.builder().token(token).post_init(_post_init).build()
+    app = (
+        Application.builder()
+        .token(token)
+        .request(build_telegram_request(read_timeout=30.0))
+        .get_updates_request(build_telegram_request(read_timeout=35.0))
+        .concurrent_updates(True)
+        .post_init(_post_init)
+        .build()
+    )
+    app.add_error_handler(handle_error)
     app.add_handler(CommandHandler(["start", "help"], handle_start))
     app.add_handler(CommandHandler("menu", handle_menu))
     app.add_handler(CommandHandler("quota", handle_quota))
@@ -2568,7 +2818,7 @@ def run_bot() -> int:
         LOGGER.info("Scheduled daily briefing at %s (%s)", briefing_hhmm, tz)
 
     LOGGER.info("Starting Telegram assistant bot for %d whitelisted user(s)", len(allowed_ids))
-    app.run_polling(drop_pending_updates=True)
+    app.run_polling(drop_pending_updates=True, bootstrap_retries=-1, timeout=20)
     return 0
 
 

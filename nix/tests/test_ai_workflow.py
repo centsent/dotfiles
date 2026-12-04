@@ -569,6 +569,54 @@ class AiAssistantGuardrailTest(unittest.TestCase):
             self.assertIn("\x1b]7501;state=done\x1b\\", terminal_out)
             self.assertIn("[step 1] planner -> RUNNING", terminal_out)
 
+    def test_build_telegram_request_forces_ipv4_and_generous_timeouts(self):
+        try:
+            import telegram.request  # noqa: F401
+        except ImportError:
+            self.skipTest("python-telegram-bot is installed in ai-assistant venv only")
+        req = ai_assistant.build_telegram_request(read_timeout=30.0)
+        self.assertGreaterEqual(req._client._timeout.connect, 20.0)
+        self.assertGreaterEqual(req._client._timeout.read, 30.0)
+        self.assertGreaterEqual(req._client._timeout.pool, 15.0)
+        pool = req._client._transport._pool
+        self.assertEqual(pool._local_address, "0.0.0.0")
+        self.assertGreaterEqual(pool._retries, 3)
+
+    def test_retry_telegram_call_retries_transient_timeout_and_preserves_fatal_errors(self):
+        import asyncio
+
+        class TimedOut(Exception):
+            pass
+
+        calls = {"n": 0}
+
+        async def flaky():
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise TimedOut("Timed out")
+            return "ok"
+
+        result = asyncio.run(ai_assistant.retry_telegram_call(flaky, attempts=3, base_delay=0.01))
+        self.assertEqual(result, "ok")
+        self.assertEqual(calls["n"], 3)
+
+        fatal_calls = {"n": 0}
+
+        async def fatal():
+            fatal_calls["n"] += 1
+            raise ValueError("bad request")
+
+        with self.assertRaises(ValueError):
+            asyncio.run(ai_assistant.retry_telegram_call(fatal, attempts=3, base_delay=0.01))
+        self.assertEqual(fatal_calls["n"], 1)
+
+    def test_agent_override_preserves_task_dispatch_intent(self):
+        req = ai_assistant.parse_voice_task_intent("dispatch dotfiles fix zsh alias", default_agent="agy")
+        self.assertIsNotNone(req)
+        self.assertEqual(req.repo_name, "dotfiles")
+        self.assertEqual(req.agent, "agy")
+        self.assertEqual(req.prompt, "fix zsh alias")
+
 
 if __name__ == "__main__":
     unittest.main()
