@@ -1,0 +1,19 @@
+---
+- name: Remove legacy Home Manager and sops-nix symlinks
+  ansible.builtin.import_tasks: cleanup-legacy-nix.yml
+
+- name: Ensure macOS home directories exist
+  ansible.builtin.import_tasks: directories.yml
+
+- name: Clone pinned external plugin sources
+  ansible.builtin.import_tasks: sources.yml
+
+- name: Link shared configuration trees
+  ansible.builtin.import_tasks: link-trees.yml
+
+- name: Install rendered macOS user configurations
+  ansible.builtin.import_tasks: configs.yml
+
+- name: Decrypt and install SSH configuration
+  ansible.builtin.import_tasks: ssh.yml
+  when: macos_home_manage_ssh_config | bool

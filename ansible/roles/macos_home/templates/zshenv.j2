@@ -1,0 +1,30 @@
+# Managed by Ansible (roles/macos_home).
+export AGY_CLI_OSC7501="on"
+export ANDROID_HOME="$HOME/Library/Android/Sdk"
+export BUN_INSTALL="$HOME/.bun"
+export EDITOR="nvim"
+export GOPATH="$HOME/go"
+export ZSH="$HOME/.local/share/oh-my-zsh"
+export ZSH_CACHE_DIR="$HOME/.cache/oh-my-zsh"
+
+typeset -U path
+path=(
+  "$HOME/.local/bin"
+  /opt/local/bin
+  /opt/local/sbin
+  /opt/local/libexec/ruby3.4/bin
+  /usr/local/bin
+  /usr/local/sbin
+  "$HOME/.config/emacs/bin"
+  /Applications/Emacs.app/Contents/MacOS/bin
+  "$HOME/.bun/bin"
+  "$HOME/.ghcup/bin"
+  "$HOME/go/bin"
+  "$HOME/.pub-cache/bin"
+  "$ANDROID_HOME/platform-tools"
+  "$ANDROID_HOME/tools"
+  "$ANDROID_HOME/tools/bin"
+  "$ANDROID_HOME/emulator"
+  "$HOME/.platformio/penv/bin"
+  $path
+)

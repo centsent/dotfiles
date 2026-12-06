@@ -1,0 +1,46 @@
+[mgr]
+show_hidden = false
+show_symlink = true
+sort_by = "mtime"
+sort_dir_first = true
+sort_reverse = true
+
+[[plugin.prepend_preloaders]]
+mime = "application/openxmlformats-officedocument.*"
+run = "office"
+
+[[plugin.prepend_preloaders]]
+mime = "application/oasis.opendocument.*"
+run = "office"
+
+[[plugin.prepend_preloaders]]
+mime = "application/ms-*"
+run = "office"
+
+[[plugin.prepend_preloaders]]
+mime = "application/msword"
+run = "office"
+
+[[plugin.prepend_preloaders]]
+name = "*.docx"
+run = "office"
+
+[[plugin.prepend_previewers]]
+mime = "application/openxmlformats-officedocument.*"
+run = "office"
+
+[[plugin.prepend_previewers]]
+mime = "application/oasis.opendocument.*"
+run = "office"
+
+[[plugin.prepend_previewers]]
+mime = "application/ms-*"
+run = "office"
+
+[[plugin.prepend_previewers]]
+mime = "application/msword"
+run = "office"
+
+[[plugin.prepend_previewers]]
+name = "*.docx"
+run = "office"

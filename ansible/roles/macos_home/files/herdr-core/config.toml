@@ -1,0 +1,2 @@
+shell = ["zsh"]
+draft_wait = 15

@@ -25,25 +25,16 @@
     }:
     let
       hosts = {
-        macosx = {
-          system = "x86_64-darwin";
-          username = "theodo";
-        };
         gentoo = {
           system = "x86_64-linux";
           username = "gentty";
         };
       };
       forSystems = nixpkgs.lib.genAttrs (map (host: host.system) (builtins.attrValues hosts));
-      packageConfig = system: {
-        # This Intel Mac stays on the last supported release, Nixpkgs 26.05.
-        allowDeprecatedx86_64Darwin = system == "x86_64-darwin";
-      };
       pkgsFor = forSystems (
         system:
         import nixpkgs {
           inherit system;
-          config = packageConfig system;
         }
       );
       mkHome =
@@ -56,11 +47,9 @@
             inherit username;
             nixpkgs-unstable = import nixpkgs-unstable {
               inherit system;
-              config = packageConfig system;
             };
           };
           modules = [
-            { nixpkgs.config = packageConfig system; }
             sops-nix.homeManagerModules.sops
             ./hosts/${name}.nix
           ];

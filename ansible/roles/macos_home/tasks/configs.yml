@@ -1,0 +1,98 @@
+---
+- name: Back up unmanaged Mise config.toml before symlinking
+  ansible.builtin.include_tasks: backup-if-regular-file.yml
+  vars:
+    macos_home_target_paths:
+      - "{{ macos_home_dir }}/.config/mise/config.toml"
+
+- name: Symlink shared Mise toolchain configuration
+  ansible.builtin.file:
+    src: "{{ macos_home_repo_root }}/nix/.config/mise/config.toml"
+    dest: "{{ macos_home_dir }}/.config/mise/config.toml"
+    state: link
+    force: true
+
+- name: Install static macOS user configuration files
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ macos_home_dir }}/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - src: mise-macos-cli.toml
+      dest: .config/mise/conf.d/macos-cli.toml
+    - src: ideavimrc
+      dest: .ideavimrc
+    - src: starship.toml
+      dest: .config/starship.toml
+    - src: topgrade.toml
+      dest: .config/topgrade.toml
+    - src: yazi.toml
+      dest: .config/yazi/yazi.toml
+    - src: yazi-theme.toml
+      dest: .config/yazi/theme.toml
+    - src: herdr-core/config.toml
+      dest: .config/herdr-core/config.toml
+    - src: herdr-core/templates/claude-coder.md
+      dest: .config/herdr-core/templates/claude-coder.md
+    - src: herdr-core/templates/claude-fable.md
+      dest: .config/herdr-core/templates/claude-fable.md
+    - src: herdr-core/templates/agy-ultra.md
+      dest: .config/herdr-core/templates/agy-ultra.md
+    - src: herdr-core/templates/gemini-auditor.md
+      dest: .config/herdr-core/templates/gemini-auditor.md
+    - src: herdr-core/templates/codex-advisor.md
+      dest: .config/herdr-core/templates/codex-advisor.md
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Install macOS helper scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ macos_home_dir }}/.local/bin/{{ item }}"
+    mode: "0755"
+  loop:
+    - dotfiles-tools-sync
+    - dotfiles-doom-sync
+
+- name: Render macOS workflow helper wrappers
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ macos_home_dir }}/.local/bin/{{ item.dest }}"
+    mode: "0755"
+  loop:
+    - src: dotfiles-git-commit.j2
+      dest: dotfiles-git-commit
+    - src: ai-sandbox.j2
+      dest: ai-sandbox
+    - src: ai-task.j2
+      dest: ai-task
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Back up unmanaged ai-sandbox compatibility path before symlinking
+  ansible.builtin.include_tasks: backup-if-regular-file.yml
+  vars:
+    macos_home_target_paths:
+      - "{{ macos_home_dir }}/bin/ai-sandbox.sh"
+
+- name: Symlink ~/bin/ai-sandbox.sh compatibility wrapper
+  ansible.builtin.file:
+    src: "{{ macos_home_dir }}/.local/bin/ai-sandbox"
+    dest: "{{ macos_home_dir }}/bin/ai-sandbox.sh"
+    state: link
+    force: true
+
+- name: Render macOS templated user configurations
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ macos_home_dir }}/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - src: gitconfig.j2
+      dest: .config/git/config
+    - src: zshenv.j2
+      dest: .zshenv
+    - src: zshrc.j2
+      dest: .zshrc
+  loop_control:
+    label: "{{ item.dest }}"

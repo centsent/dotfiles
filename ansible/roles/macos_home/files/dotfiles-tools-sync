@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/opt/local/bin:/opt/local/sbin:/usr/local/bin:$HOME/.local/bin:$PATH"
+cd "$HOME"
+exec mise install "$@"

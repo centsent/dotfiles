@@ -2,10 +2,10 @@
 
 ## Repository Architecture
 
-This repository manages personal workstations on **Gentoo Linux** (`gentoo`, `x86_64-linux`, user `gentty`) and **Intel macOS** (`macosx`, `x86_64-darwin`, user `theodo`) using two declarative layers:
+This repository manages personal workstations on **Gentoo Linux** (`gentoo`, `x86_64-linux`, user `gentty`) and **Intel macOS** (`x86_64`, user `theodo`):
 
-- **`ansible/`**: System provisioning — bootloader, Portage packages & overlays, system tuning, `tailscale`, `dae`, `greetd`, Nix installation, and repository-linked Neovim / Doom Emacs directories.
-- **`nix/`**: [Home Manager](https://github.com/nix-community/home-manager) flake — user packages, shell configuration (Zsh, Starship, Zoxide, Mise), terminal emulators, Hyprland/AeroSpace, user systemd services, and AI workflow tooling (`nix/modules/core/ai-workflow.nix`).
+- **`ansible/`**: System provisioning and macOS user environment — Gentoo bootloader, Portage packages & overlays, system tuning, `tailscale`, `dae`, `greetd`, `nix_installer`; Intel macOS `macports` (prebuilt CLI binaries), `homebrew` (GUI casks & fonts), `macos_home` (dotfiles, Mise CLI pins, SOPS SSH config, AI workflow wrappers); and repository-linked Neovim / Doom Emacs directories.
+- **`nix/`**: [Home Manager](https://github.com/nix-community/home-manager) flake for Gentoo (`x86_64-linux`) — user packages, shell configuration (Zsh, Starship, Zoxide, Mise), terminal emulators, Hyprland, user systemd services, and AI workflow tooling (`nix/modules/core/ai-workflow.nix`). Verbatim application configs in `nix/.config/` are shared between Gentoo Nix and macOS Ansible.
 - **Secrets**: Encrypted with SOPS + age/SSH keys in `ansible/group_vars/all/secrets.sops.yaml` (see `.sops.yaml`).
 
 ## CodeGraph First
@@ -19,9 +19,9 @@ This repository is indexed by CodeGraph (`.codegraph/` exists at the repo root).
 
 Before finishing any change to this repository:
 
-1. **Format Nix files**: `cd nix && bash ../scripts/nix.sh fmt .`
-2. **Run full checks**: `make check` (runs `tests/` and `nix/tests/` unit tests, Ansible syntax checks for Gentoo/macOS/migration playbooks, `yamllint ansible/`, `ansible-lint ansible/`, `nix fmt -- --check .`, and `nix flake check nix`).
-3. **Cross-platform Nix evaluation**: Both `homeConfigurations.gentoo` (`x86_64-linux`) and `homeConfigurations.macosx` (`x86_64-darwin`) are evaluated by `nix/tests/test_home_configurations.py`. Guard Linux-only `systemd.user.services` with `lib.mkIf pkgs.stdenv.isLinux` and keep `home.packages` shell wrappers cross-platform.
+1. **Format Nix files (on Linux/Gentoo)**: `cd nix && bash ../scripts/nix.sh fmt .`
+2. **Run full checks**: `make check` (runs `tests/` unit tests, Ansible syntax checks for Gentoo/macOS/migration playbooks, `yamllint ansible/`, `ansible-lint ansible/`, plus `nix/tests/`, `nix fmt -- --check .`, and `nix flake check nix` on Linux).
+3. **Gentoo Nix & macOS Ansible parity**: `nix/tests/test_home_configurations.py` evaluates `homeConfigurations.gentoo` (`x86_64-linux`), while `tests/test_provisioning.py` tests macOS `macports` and `macos_home` roles in isolated temporary directories. Keep shared AI workflow scripts (`ai-sandbox.sh`, `ai-task.py`, `git-commit.py`) and Zsh helpers aligned across both platforms.
 4. **No network side effects in `home.activation`**: Never add `mise install`, `doom sync`, `ollama pull`, `uv pip install`, or other download/install commands to Home Manager activation hooks; expose explicit `*-sync` helpers instead (`dotfiles-tools-sync`, `dotfiles-doom-sync`, `ai-assistant-sync`).
 5. **Security & Git red lines**:
    - Never commit decrypted SOPS secrets, `.env` files, API keys, or OAuth credentials.

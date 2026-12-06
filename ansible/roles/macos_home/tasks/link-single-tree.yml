@@ -1,0 +1,39 @@
+---
+- name: Ensure destination root directory exists for linked tree
+  ansible.builtin.file:
+    path: "{{ macos_home_tree.dest }}"
+    state: directory
+    mode: "0755"
+
+- name: Ensure nested subdirectories exist for linked tree
+  ansible.builtin.file:
+    path: "{{ macos_home_tree.dest }}/{{ item.path }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ lookup('community.general.filetree', macos_home_tree.src, wantlist=True) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: item.state == 'directory'
+
+- name: Back up unmanaged regular leaf files before linking tree
+  ansible.builtin.include_tasks: backup-if-regular-file.yml
+  vars:
+    macos_home_target_paths: >-
+      {{
+        lookup('community.general.filetree', macos_home_tree.src, wantlist=True)
+        | selectattr('state', 'equalto', 'file')
+        | map(attribute='path')
+        | map('regex_replace', '^', macos_home_tree.dest ~ '/')
+        | list
+      }}
+
+- name: Symlink leaf configuration files from repository tree
+  ansible.builtin.file:
+    src: "{{ item.src }}"
+    dest: "{{ macos_home_tree.dest }}/{{ item.path }}"
+    state: link
+    force: true
+  loop: "{{ lookup('community.general.filetree', macos_home_tree.src, wantlist=True) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: item.state == 'file'

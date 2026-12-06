@@ -1,0 +1,28 @@
+---
+- name: Ensure standard macOS user config and data directories exist
+  ansible.builtin.file:
+    path: "{{ macos_home_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - bin
+    - .local/bin
+    - .local/share/zsh
+    - .local/share/tmux
+    - .cache/oh-my-zsh
+    - .config/git
+    - .config/herdr-core/templates
+    - .config/mise/conf.d
+    - .config/tmux
+    - .config/yazi/plugins
+    - .config/yazi/flavors
+    - Library/Rime
+
+- name: Ensure SSH configuration directories exist
+  ansible.builtin.file:
+    path: "{{ macos_home_dir }}/{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - .ssh
+    - .ssh/config.d

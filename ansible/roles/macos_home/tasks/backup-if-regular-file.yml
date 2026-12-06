@@ -1,0 +1,24 @@
+---
+- name: Inspect symlink destinations for unmanaged regular files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: "{{ macos_home_target_paths }}"
+  register: macos_home_backup_stats
+
+- name: Back up conflicting unmanaged regular files before linking
+  ansible.builtin.command:
+    argv:
+      - mv
+      - -n
+      - "{{ item.stat.path }}"
+      - "{{ item.stat.path }}.{{ macos_home_backup_ext }}"
+    creates: "{{ item.stat.path }}.{{ macos_home_backup_ext }}"
+  loop: "{{ macos_home_backup_stats.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.stat.exists | default(false)
+    - not (item.stat.islnk | default(false))
+    - not (item.stat.isdir | default(false))
+  changed_when: true

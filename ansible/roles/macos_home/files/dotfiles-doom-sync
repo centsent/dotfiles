@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/Applications/Emacs.app/Contents/MacOS/bin:/Applications/Emacs.app/Contents/MacOS:/opt/local/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+doom="$HOME/.config/emacs/bin/doom"
+if [[ ! -x "$doom" ]]; then
+  echo "Doom is missing. Run make doom-emacs from the dotfiles checkout first." >&2
+  exit 1
+fi
+if [[ "${1:-}" == --install ]]; then
+  shift
+  exec "$doom" install "$@"
+fi
+exec "$doom" sync "$@"

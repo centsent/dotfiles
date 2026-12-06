@@ -1,0 +1,85 @@
+---
+- name: Check if MacPorts is installed
+  ansible.builtin.stat:
+    path: "{{ macports_prefix }}/bin/port"
+  register: macports_port_stat
+
+- name: Set should_install_macports fact
+  ansible.builtin.set_fact:
+    macports_should_install: "{{ not macports_port_stat.stat.exists }}"
+
+- name: Describe a fresh MacPorts installation in check mode
+  ansible.builtin.debug:
+    msg: "Would install MacPorts {{ macports_version }} ({{ macports_macos_codename }})."
+  when:
+    - macports_should_install
+    - ansible_check_mode
+
+- name: Install MacPorts
+  become: true
+  when:
+    - macports_should_install
+    - not ansible_check_mode
+  block:
+    - name: Create a temporary directory for the MacPorts installer
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ macports_script_dir }}"
+        prefix: macports-installer-
+      register: macports_download
+
+    - name: Download the pinned MacPorts installer package
+      ansible.builtin.get_url:
+        url: "{{ macports_download_url }}"
+        checksum: "{{ macports_checksum }}"
+        dest: "{{ macports_download.path }}/MacPorts.pkg"
+        mode: "0644"
+
+    - name: Run the MacPorts package installer
+      ansible.builtin.command:
+        argv:
+          - installer
+          - -pkg
+          - "{{ macports_download.path }}/MacPorts.pkg"
+          - -target
+          - /
+      changed_when: true
+  always:
+    - name: Remove the temporary MacPorts installer directory
+      ansible.builtin.file:
+        path: "{{ macports_download.path }}"
+        state: absent
+      when: macports_download.path is defined
+
+- name: Install MacPorts packages
+  become: true
+  community.general.macports:
+    name: "{{ macports_packages }}"
+    state: present
+    selfupdate: "{{ macports_should_install or (macports_selfupdate | bool) }}"
+  environment:
+    PATH: "{{ macports_prefix }}/bin:{{ macports_prefix }}/sbin:{{ ansible_facts['env']['PATH'] }}"
+  when:
+    - macports_packages | length > 0
+    - not ansible_check_mode or not macports_should_install
+
+- name: Ensure MacPorts Zsh is listed in /etc/shells
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/shells
+    line: "{{ macports_prefix }}/bin/zsh"
+    state: present
+  when:
+    - macports_set_default_shell | bool
+    - "'zsh' in macports_packages"
+    - not ansible_check_mode or not macports_should_install
+
+- name: Set default login shell to MacPorts Zsh
+  become: true
+  ansible.builtin.user:
+    name: "{{ ansible_facts['user_id'] }}"
+    shell: "{{ macports_prefix }}/bin/zsh"
+  when:
+    - macports_set_default_shell | bool
+    - "'zsh' in macports_packages"
+    - not ansible_check_mode or not macports_should_install

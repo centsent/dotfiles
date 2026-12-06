@@ -1,8 +1,16 @@
 ---
 dependencies:
+  - role: macports
+    tags:
+      - macports
   - role: homebrew
-    tags: homebrew
-  - role: nix_installer
-    tags: nix_installer
+    tags:
+      - homebrew
+  - role: macos_home
+    tags:
+      - macos_home
+      - home
   - role: common
-    tags: common
+    tags:
+      - common
+      - home

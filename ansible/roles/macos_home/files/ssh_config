@@ -1,0 +1,13 @@
+Include config.d/*.conf
+
+Host 100.* fd7a:115c:a1e0:* *.fluxo.local mo-* sz-* cn-* derp-* kderp-* racknerd-* parking-node-* rancher-manager syno decaf-drew-retrace izwz* theodosimacpro
+  Compression no
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 15m
+  ServerAliveCountMax 3
+  ServerAliveInterval 25
+  Ciphers aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-gcm@openssh.com
+  ConnectTimeout 10
+  IPQoS af21 none
+  TCPKeepAlive yes

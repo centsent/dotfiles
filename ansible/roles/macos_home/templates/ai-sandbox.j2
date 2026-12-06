@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/opt/local/bin:/opt/local/sbin:/usr/local/bin:$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+exec /bin/bash "{{ macos_home_repo_root }}/nix/modules/core/ai-sandbox.sh" "$@"

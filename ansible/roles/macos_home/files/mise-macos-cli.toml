@@ -1,0 +1,21 @@
+# macOS CLI packages fetched as pre-built macos-x64 binaries by Mise.
+# Shared language toolchains remain in ../config.toml (nix/.config/mise/config.toml).
+[tools]
+air = "1.67.4"
+bat = "0.27.0"
+fzf = "0.75.0"
+gdu = "5.39.0"
+ghcup = "0.2.6.2"
+lazygit = "0.67.0"
+neovim = "0.12.7"
+starship = "1.27.0"
+yazi = "26.9.1"
+zellij = "0.46.1"
+zoxide = "0.11.0"
+"asdf:bartlomiejdanek/asdf-github-cli" = "2.106.1"
+"asdf:mise-plugins/asdf-glow" = "3.1.0"
+"github:MilesCranmer/rip2" = "0.9.7"
+"github:wakatime/wakatime-cli" = "2.28.4"
+"npm:git-open" = "3.1.0"
+"cargo:eza" = "0.23.5"
+"cargo:xcp" = "0.24.9"

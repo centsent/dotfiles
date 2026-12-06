@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       build_homes:
-        description: Build complete home generations on Linux and Intel macOS
+        description: Build complete Gentoo home generation on Linux
         type: boolean
         default: false
 
@@ -79,8 +79,6 @@ jobs:
         include:
           - runner: ubuntu-latest
             host: gentoo
-          - runner: macos-15-intel
-            host: macosx
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7

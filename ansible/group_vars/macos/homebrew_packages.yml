@@ -1,21 +1,39 @@
 ---
-homebrew_packages:
-  - ollama
-  - zsh
+# Homebrew dropped pre-built Intel (x86_64) bottles; CLI packages come from
+# MacPorts (macports_packages.yml) and Mise (conf.d/macos-cli.toml).
+homebrew_packages: []
+
+homebrew_taps:
+  - nikitabobko/tap
 
 homebrew_casks:
+  - aerospace
   - alacritty
   - android-commandlinetools
-  - android-studio
   - android-platform-tools
+  - android-studio
   - beekeeper-studio
+  - emacs-app
   - firefox
   - flux-app
+  - font-fira-code-nerd-font
+  - font-fontawesome
   - font-hack-nerd-font
+  - font-inter
+  - font-jetbrains-mono-nerd-font
+  - font-noto-color-emoji
+  - font-noto-sans-cjk
+  - font-noto-serif-cjk
+  - font-sarasa-gothic
+  - ghostty
+  - iina
   - insomnia
   - kitty
   - obsidian
+  - ollama-app
   - orbstack
+  - pika
   - raycast
+  - shottr
   - squirrel
   - wormhole

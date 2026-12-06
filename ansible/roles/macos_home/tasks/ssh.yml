@@ -1,0 +1,48 @@
+---
+- name: Install main SSH configuration with Tailscale multiplexing defaults
+  ansible.builtin.copy:
+    src: ssh_config
+    dest: "{{ macos_home_dir }}/.ssh/config"
+    mode: "0600"
+
+- name: Check preferred SOPS binary path
+  ansible.builtin.stat:
+    path: "{{ macos_home_sops_binary }}"
+  register: macos_home_sops_stat
+
+- name: Select effective SOPS binary
+  ansible.builtin.set_fact:
+    macos_home_effective_sops: >-
+      {{ macos_home_sops_binary if macos_home_sops_stat.stat.exists else 'sops' }}
+
+- name: Decrypt Tailscale SSH configuration from SOPS
+  ansible.builtin.set_fact:
+    macos_home_ssh_config: >-
+      {{
+        (
+          lookup(
+            'community.sops.sops',
+            macos_home_sops_file,
+            sops_binary=macos_home_effective_sops
+          )
+          | from_yaml
+        ).tailscale_ssh_config
+      }}
+  no_log: true
+
+- name: Verify decrypted SSH configuration does not contain ciphertext
+  ansible.builtin.assert:
+    that:
+      - macos_home_ssh_config is string
+      - macos_home_ssh_config | length > 0
+      - "'ENC[' not in macos_home_ssh_config"
+    fail_msg: >-
+      tailscale_ssh_config could not be decrypted cleanly from {{ macos_home_sops_file }}.
+  no_log: true
+
+- name: Install decrypted Tailscale SSH configuration fragment
+  ansible.builtin.copy:
+    content: "{{ macos_home_ssh_config }}"
+    dest: "{{ macos_home_dir }}/.ssh/config.d/10-tailscale-sops.conf"
+    mode: "0600"
+  no_log: true

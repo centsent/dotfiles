@@ -24,8 +24,10 @@ endif
 
 INVENTORY = $(ANSIBLE_DIR)/$(INVENTORY_FILE)
 PLAYBOOK ?= $(if $(filter hosts_macos,$(INVENTORY_FILE)),macos.yml,$(if $(filter hosts_gentoo,$(INVENTORY_FILE)),gentoo.yml,dotfiles.yml))
-HOME_CONFIGURATION ?= $(if $(filter hosts_macos,$(INVENTORY_FILE)),macosx,$(if $(filter hosts_gentoo,$(INVENTORY_FILE)),gentoo))
+HOME_CONFIGURATION ?= $(if $(filter hosts_gentoo,$(INVENTORY_FILE)),gentoo)
+HOME_ANSIBLE_ARGS ?=
 HOME_MANAGER_BACKUP_EXT ?= backup-$(shell date -u +%Y%m%dT%H%M%SZ)
+RUN_NIX_CHECKS ?= $(if $(filter Linux,$(UNAME_S)),1,)
 NIX := bash "$(abspath scripts/nix.sh)"
 FLAKE := $(abspath nix)
 
@@ -43,7 +45,7 @@ check-inventory:
 .PHONY: install all bootstrap home setup
 all: bootstrap
 bootstrap: install
-	@$(MAKE) home
+	@if [ -n "$(HOME_CONFIGURATION)" ]; then $(MAKE) home; fi
 
 setup:
 	python3 -m venv .venv
@@ -55,8 +57,16 @@ install: check-inventory
 	$(ANSIBLE_PLAYBOOK) -i "$(INVENTORY)" $(ANSIBLE_DIR)/$(PLAYBOOK) $(ANSIBLE_ARGS)
 
 home: check-inventory
+ifeq ($(INVENTORY_FILE),hosts_macos)
+	@if [ -n "$(HOME_CONFIGURATION)" ]; then \
+	  $(NIX) run "$(FLAKE)#home-manager" -- switch -b "$(HOME_MANAGER_BACKUP_EXT)" --flake "$(FLAKE)#$(HOME_CONFIGURATION)"; \
+	else \
+	  $(ANSIBLE_PLAYBOOK) -i "$(INVENTORY)" $(ANSIBLE_DIR)/macos.yml --tags home $(HOME_ANSIBLE_ARGS); \
+	fi
+else
 	@test -n "$(HOME_CONFIGURATION)" || { echo "Set HOME_CONFIGURATION for this inventory."; exit 1; }
 	$(NIX) run "$(FLAKE)#home-manager" -- switch -b "$(HOME_MANAGER_BACKUP_EXT)" --flake "$(FLAKE)#$(HOME_CONFIGURATION)"
+endif
 
 .PHONY: edit
 edit:
@@ -94,13 +104,17 @@ syntax:
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
+ifneq ($(RUN_NIX_CHECKS),)
 	$(PYTHON) -m unittest discover -s nix/tests -v
+endif
 
 check: test syntax
 	$(if $(wildcard .venv/bin/yamllint),.venv/bin/yamllint,yamllint) ansible/
 	$(if $(wildcard .venv/bin/ansible-lint),.venv/bin/ansible-lint,ansible-lint) ansible/
+ifneq ($(RUN_NIX_CHECKS),)
 	cd nix && $(NIX) fmt -- --check .
 	$(NIX) flake check "$(FLAKE)"
+endif
 
 # Any other target name is passed through to ansible as a tag, e.g. `make grub`.
 %:

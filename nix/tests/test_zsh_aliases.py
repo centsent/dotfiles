@@ -20,8 +20,9 @@ class GitAliasesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         nix_dir = Path(__file__).resolve().parents[1]
+        nix_script = Path(__file__).resolve().parents[2] / "scripts/nix.sh"
         config = json.loads(subprocess.check_output([
-            "nix", "eval", "--impure", "--json", "--expr",
+            "bash", str(nix_script), "eval", "--impure", "--json", "--expr",
             "(import ./modules/core/zsh-aliases.nix {}).programs.zsh",
         ], cwd=nix_dir, text=True))
         cls.source = "\n".join(

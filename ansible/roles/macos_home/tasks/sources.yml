@@ -1,0 +1,40 @@
+---
+- name: Clone pinned external Git sources
+  ansible.builtin.git:
+    repo: "{{ item.repo }}"
+    dest: "{{ item.dest }}"
+    depth: 1
+    update: true
+    version: "{{ item.version }}"
+  loop: "{{ macos_home_git_sources }}"
+  loop_control:
+    label: "{{ item.name }}"
+  environment:
+    PATH: "/opt/local/bin:/usr/local/bin:{{ ansible_facts['env']['PATH'] }}"
+
+- name: Check whether Oh My Tmux checkout is present
+  ansible.builtin.stat:
+    path: "{{ macos_home_dir }}/.local/share/tmux/oh-my-tmux/.tmux.conf"
+  register: macos_home_oh_my_tmux_stat
+
+- name: Back up unmanaged Tmux configuration files before symlinking
+  ansible.builtin.include_tasks: backup-if-regular-file.yml
+  vars:
+    macos_home_target_paths:
+      - "{{ macos_home_dir }}/.config/tmux/tmux.conf"
+      - "{{ macos_home_dir }}/.config/tmux/tmux.conf.local"
+
+- name: Symlink Oh My Tmux base configuration
+  ansible.builtin.file:
+    src: "{{ macos_home_dir }}/.local/share/tmux/oh-my-tmux/.tmux.conf"
+    dest: "{{ macos_home_dir }}/.config/tmux/tmux.conf"
+    state: link
+    force: true
+  when: macos_home_oh_my_tmux_stat.stat.exists
+
+- name: Symlink local Tmux configuration from repository
+  ansible.builtin.file:
+    src: "{{ macos_home_repo_root }}/nix/.config/.tmux.conf.local"
+    dest: "{{ macos_home_dir }}/.config/tmux/tmux.conf.local"
+    state: link
+    force: true

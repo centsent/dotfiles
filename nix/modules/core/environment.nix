@@ -1,8 +1,7 @@
-{ pkgs, ... }:
+{ ... }:
 
 let
-  # Dynamically set ANDROID_HOME based on the OS
-  androidHome = if pkgs.stdenv.isDarwin then "$HOME/Library/Android/Sdk" else "$HOME/Android/Sdk";
+  androidHome = "$HOME/Android/Sdk";
 in
 {
   # --- Environment Variables ---

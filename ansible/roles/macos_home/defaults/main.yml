@@ -1,0 +1,62 @@
+---
+macos_home_dir: "{{ ansible_facts['env']['HOME'] }}"
+macos_home_repo_root: "{{ (playbook_dir ~ '/..') | realpath }}"
+macos_home_backup_ext: >-
+  backup-{{ lookup('pipe', 'date -u +%Y%m%dT%H%M%SZ') }}
+macos_home_manage_ssh_config: true
+macos_home_sops_file: "{{ playbook_dir }}/group_vars/all/secrets.sops.yaml"
+macos_home_sops_binary: "/opt/local/bin/sops"
+macos_home_git_user_name: "centsent"
+macos_home_git_user_email: "2985258+centsent@users.noreply.github.com"
+
+macos_home_git_sources:
+  - name: oh-my-zsh
+    repo: https://github.com/ohmyzsh/ohmyzsh.git
+    dest: "{{ macos_home_dir }}/.local/share/oh-my-zsh"
+    version: 2dee1cb94f5221de0bc13f4f3fa3680d58207f9e
+  - name: fzf-tab
+    repo: https://github.com/Aloxaf/fzf-tab.git
+    dest: "{{ macos_home_dir }}/.local/share/zsh/fzf-tab"
+    version: 24105b15714bfec37989ed5c5b6e60f572253019
+  - name: oh-my-tmux
+    repo: https://github.com/gpakosz/.tmux.git
+    dest: "{{ macos_home_dir }}/.local/share/tmux/oh-my-tmux"
+    version: 58a3dcc0d718ec0fa1c0d5a2fddd640a1ad7a5b7
+  - name: office.yazi
+    repo: https://github.com/macydnah/office.yazi.git
+    dest: "{{ macos_home_dir }}/.config/yazi/plugins/office.yazi"
+    version: 41ebef8be9dded98b5179e8af65be71b30a1ac4d
+  - name: kanagawa.yazi
+    repo: https://github.com/dangooddd/kanagawa.yazi.git
+    dest: "{{ macos_home_dir }}/.config/yazi/flavors/kanagawa.yazi"
+    version: 04985d12842b06bdb3ad5f1b3d7abc631059b7f5
+
+macos_home_config_trees:
+  - src: "{{ macos_home_repo_root }}/nix/.config/aerospace"
+    dest: "{{ macos_home_dir }}/.config/aerospace"
+  - src: "{{ macos_home_repo_root }}/nix/.config/alacritty"
+    dest: "{{ macos_home_dir }}/.config/alacritty"
+  - src: "{{ macos_home_repo_root }}/nix/.config/ghostty"
+    dest: "{{ macos_home_dir }}/.config/ghostty"
+  - src: "{{ macos_home_repo_root }}/nix/.config/kitty"
+    dest: "{{ macos_home_dir }}/.config/kitty"
+  - src: "{{ macos_home_repo_root }}/nix/.config/rime"
+    dest: "{{ macos_home_dir }}/Library/Rime"
+
+macos_home_legacy_links:
+  - .zshrc
+  - .zshenv
+  - .ideavimrc
+  - .ssh/config
+  - .config/mise
+  - .config/starship.toml
+  - .config/topgrade.toml
+  - .config/git/config
+  - .config/git/ignore
+  - .config/yazi/yazi.toml
+  - .config/yazi/theme.toml
+  - .config/yazi/plugins/office.yazi
+  - .config/yazi/flavors/kanagawa.yazi
+  - .config/fontconfig/conf.d/10-hm-fonts.conf
+  - .config/fontconfig/conf.d/52-hm-default-fonts.conf
+  - Library/Fonts/.home-manager-fonts-version

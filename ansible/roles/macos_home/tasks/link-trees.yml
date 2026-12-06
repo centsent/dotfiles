@@ -1,0 +1,7 @@
+---
+- name: Link each shared configuration tree recursively
+  ansible.builtin.include_tasks: link-single-tree.yml
+  loop: "{{ macos_home_config_trees }}"
+  loop_control:
+    loop_var: macos_home_tree
+    label: "{{ macos_home_tree.dest }}"

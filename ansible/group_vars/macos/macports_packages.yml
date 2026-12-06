@@ -1,0 +1,23 @@
+---
+macports_packages:
+  - age
+  - btop
+  - fd
+  - gdb
+  - gmake
+  - gzip
+  - jq
+  - luajit
+  - mise
+  - procs
+  - ripgrep
+  - ruby34
+  - sops
+  - tmux
+  - tokei
+  - topgrade
+  - uv
+  - yq
+  - zsh
+  - zsh-autosuggestions
+  - zsh-syntax-highlighting

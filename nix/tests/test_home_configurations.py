@@ -8,7 +8,7 @@ import unittest
 
 class HomeConfigurationsTest(unittest.TestCase):
     def test_hosts_provide_bootstrap_tools_without_network_activation_hooks(self):
-        for host in ("gentoo", "macosx"):
+        for host in ("gentoo",):
             with self.subTest(host=host):
                 config = json.loads(
                     subprocess.check_output(
@@ -25,7 +25,6 @@ class HomeConfigurationsTest(unittest.TestCase):
                       mise = c.programs.mise.enable;
                       miseTarget = c.xdg.configFile."mise".target;
                       miseSource = c.xdg.configFile."mise".source;
-                      intelDarwinAcknowledged = c.nixpkgs.config.allowDeprecatedx86_64Darwin;
                       shell = c.programs.zsh.initContent;
                       activation = builtins.mapAttrs (_: action: action.data) c.home.activation;
                       packages = map (p: p.pname or p.name) c.home.packages;
@@ -46,7 +45,6 @@ class HomeConfigurationsTest(unittest.TestCase):
                 self.assertTrue(config["mise"])
                 self.assertEqual(config["miseTarget"], ".config/mise")
                 self.assertTrue(config["miseSource"].endswith("/.config/mise"))
-                self.assertEqual(config["intelDarwinAcknowledged"], host == "macosx")
                 self.assertIn("/bin/mise activate zsh", config["shell"])
                 self.assertNotIn("$HOME/.local/bin/mise", config["shell"])
                 self.assertIn("dotfiles-tools-sync", config["packages"])

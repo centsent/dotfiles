@@ -79,7 +79,7 @@ class ProvisioningTest(AnsibleFixture):
         executable.chmod(0o755)
         args = [
             "make",
-            "INVENTORY_FILE=hosts_macos",
+            "INVENTORY_FILE=hosts_gentoo",
             "ANSIBLE_ARGS=",
             "HOME_MANAGER_BACKUP_EXT=backup-test",
             f"ANSIBLE_PLAYBOOK={executable}",
@@ -95,7 +95,7 @@ class ProvisioningTest(AnsibleFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         events = [json.loads(line) for line in calls.read_text().splitlines()]
         self.assertEqual(len(events), 2)
-        self.assertIn("ansible/macos.yml", events[0]["args"])
+        self.assertIn("ansible/gentoo.yml", events[0]["args"])
         self.assertEqual(events[0]["config"], str(ROOT / "ansible/ansible.cfg"))
         self.assertEqual(
             events[1]["args"],
@@ -107,7 +107,7 @@ class ProvisioningTest(AnsibleFixture):
                 "-b",
                 "backup-test",
                 "--flake",
-                str(ROOT / "nix") + "#macosx",
+                str(ROOT / "nix") + "#gentoo",
             ],
         )
         calls.unlink()
@@ -120,6 +120,64 @@ class ProvisioningTest(AnsibleFixture):
         )
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(len(calls.read_text().splitlines()), 1)
+
+    def test_macos_bootstrap_and_home_run_ansible_without_nix(self):
+        calls = self.base / "calls.jsonl"
+        ansible_exec = self.base / "ansible-mock"
+        nix_exec = self.base / "nix-mock"
+        ansible_exec.write_text(
+            f"#!{sys.executable}\nimport json,os,sys\n"
+            "with open(os.environ['TEST_CALLS'], 'a') as f:\n"
+            " f.write(json.dumps({'tool':'ansible', 'args':sys.argv[1:]})+'\\n')\n"
+        )
+        nix_exec.write_text(
+            f"#!{sys.executable}\nimport sys\nsys.exit(99)\n"
+        )
+        ansible_exec.chmod(0o755)
+        nix_exec.chmod(0o755)
+
+        bootstrap = subprocess.run(
+            [
+                "make",
+                "bootstrap",
+                "INVENTORY_FILE=hosts_macos",
+                "ANSIBLE_ARGS=",
+                f"ANSIBLE_PLAYBOOK={ansible_exec}",
+                f"NIX={nix_exec}",
+            ],
+            cwd=ROOT,
+            env={**self.env, "TEST_CALLS": str(calls)},
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(bootstrap.returncode, 0, bootstrap.stdout + bootstrap.stderr)
+        events = [json.loads(line) for line in calls.read_text().splitlines()]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["tool"], "ansible")
+        self.assertIn("ansible/macos.yml", events[0]["args"])
+
+        calls.unlink()
+        home = subprocess.run(
+            [
+                "make",
+                "home",
+                "INVENTORY_FILE=hosts_macos",
+                f"ANSIBLE_PLAYBOOK={ansible_exec}",
+                f"NIX={nix_exec}",
+            ],
+            cwd=ROOT,
+            env={**self.env, "TEST_CALLS": str(calls)},
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(home.returncode, 0, home.stdout + home.stderr)
+        events = [json.loads(line) for line in calls.read_text().splitlines()]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            events[0]["args"],
+            ["-i", "ansible/hosts_macos", "ansible/macos.yml", "--tags", "home"],
+        )
+        self.assertNotIn("--ask-become-pass", events[0]["args"])
 
     def test_make_selects_matching_playbook_without_host_pattern_warnings(self):
         for inventory, play in (
@@ -149,8 +207,8 @@ class ProvisioningTest(AnsibleFixture):
             [
                 ANSIBLE,
                 "-i",
-                "ansible/hosts_macos",
-                "ansible/macos.yml",
+                "ansible/hosts_gentoo",
+                "ansible/gentoo.yml",
                 "--list-tasks",
                 "--tags",
                 "nix_flakes",
@@ -164,6 +222,202 @@ class ProvisioningTest(AnsibleFixture):
         self.assertIn("Ensure Nix Flakes features are enabled", result.stdout)
         self.assertIn("Set fact for Nix config directory path", result.stdout)
         self.assertNotIn("Run installer script", result.stdout)
+
+        macos_tasks = subprocess.run(
+            [
+                ANSIBLE,
+                "-i",
+                "ansible/hosts_macos",
+                "ansible/macos.yml",
+                "--list-tasks",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(macos_tasks.returncode, 0, macos_tasks.stdout + macos_tasks.stderr)
+        self.assertNotIn("nix_installer", macos_tasks.stdout)
+        self.assertIn("macports", macos_tasks.stdout)
+        self.assertIn("macos_home", macos_tasks.stdout)
+
+    def test_macports_skips_installer_when_port_exists_and_handles_check_mode(self):
+        prefix = self.base / "opt_local"
+        tasks = [
+            {"ansible.builtin.include_role": {"name": "macports"}},
+        ]
+        variables = {
+            "macports_prefix": str(prefix),
+            "macports_script_dir": str(self.base),
+            "macports_packages": [],
+            "macports_download_url": "file:///nonexistent-dotfiles-macports.pkg",
+            "ansible_facts": {"env": {"PATH": os.environ["PATH"]}},
+        }
+        check_output = self.play(tasks, variables, extra_args=("--check",))
+        self.assertIn("Would install MacPorts", check_output)
+        self.assertNotIn("Run the MacPorts package installer", check_output)
+
+        (prefix / "bin").mkdir(parents=True)
+        (prefix / "bin/port").write_text("#!/bin/sh\nexit 0\n")
+        (prefix / "bin/port").chmod(0o755)
+        for flags in ((), ("--check",)):
+            with self.subTest(flags=flags):
+                output = self.play(tasks, variables, extra_args=flags)
+                self.assertRegex(output, r"changed=0\b")
+                self.assertNotIn("Run the MacPorts package installer", output)
+
+    def test_macos_home_replaces_legacy_nix_links_preserves_rime_state_and_converges(self):
+        fake_home = self.base / "home"
+        fake_home.mkdir()
+        (fake_home / ".config/yazi/plugins").mkdir(parents=True)
+        (fake_home / ".config/yazi/flavors").mkdir(parents=True)
+        (fake_home / ".ssh").mkdir(mode=0o700)
+        (fake_home / "Library/Rime/jyut6ping3.userdb").mkdir(parents=True)
+        (fake_home / "Library/Fonts/HomeManager").mkdir(parents=True)
+
+        # Pre-seed legacy Home Manager /nix/store and sops-nix symlinks, plus
+        # mutable Rime userdb state and an unmanaged conflicting leaf file.
+        (fake_home / ".zshrc").symlink_to("/nix/store/fake-hm/.zshrc")
+        (fake_home / ".config/mise").symlink_to("/nix/store/fake-hm/.config/mise")
+        (fake_home / ".config/yazi/plugins/office.yazi").symlink_to(
+            "/nix/store/fake-hm/office.yazi"
+        )
+        (fake_home / ".ssh/config").symlink_to(
+            str(fake_home / ".config/sops-nix/secrets/tailscale_ssh_config")
+        )
+        (fake_home / "Library/Fonts/.home-manager-fonts-version").symlink_to(
+            "/nix/store/fake-hm/fonts-version"
+        )
+        rime_userdb = fake_home / "Library/Rime/jyut6ping3.userdb/data.mdb"
+        rime_userdb.write_bytes(b"cantonese-user-dictionary")
+        rime_conflict = fake_home / "Library/Rime/default.custom.yaml"
+        rime_conflict.write_text("user unmanaged override\n")
+
+        mock_bin = self.base / "bin"
+        mock_bin.mkdir()
+        mock_sops = mock_bin / "sops"
+        mock_sops.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if '--version' in sys.argv:\n"
+            "    print('sops 3.13.3')\n"
+            "elif 'decrypt' in sys.argv or '--decrypt' in sys.argv:\n"
+            "    print('tailscale_ssh_config: |\\n  Host tailnet-box\\n    User testuser\\n')\n"
+            "else:\n"
+            "    sys.exit(1)\n"
+        )
+        mock_sops.chmod(0o755)
+        fake_sops_file = self.base / "secrets.sops.yaml"
+        fake_sops_file.write_text("tailscale_ssh_config: ENC[AES256_GCM,data:fake]\n")
+
+        tasks = [{"ansible.builtin.include_role": {"name": "macos_home"}}]
+        variables = {
+            "macos_home_dir": str(fake_home),
+            "macos_home_repo_root": str(ROOT),
+            "macos_home_backup_ext": "backup-test",
+            "macos_home_git_sources": [],
+            "macos_home_manage_ssh_config": True,
+            "macos_home_sops_file": str(fake_sops_file),
+            "macos_home_sops_binary": str(mock_sops),
+            "ansible_facts": {"env": {"HOME": str(fake_home), "PATH": os.environ["PATH"]}},
+        }
+
+        self.play(tasks, variables)
+        second = self.play(tasks, variables)
+        self.assertRegex(second, r"changed=0\b")
+
+        self.assertFalse((fake_home / ".config/mise").is_symlink())
+        self.assertTrue((fake_home / ".config/mise/config.toml").is_symlink())
+        self.assertEqual(
+            (fake_home / ".config/mise/config.toml").resolve(),
+            (ROOT / "nix/.config/mise/config.toml").resolve(),
+        )
+        self.assertTrue((fake_home / ".config/mise/conf.d/macos-cli.toml").is_file())
+        self.assertFalse((fake_home / "Library/Fonts/HomeManager").exists())
+        self.assertFalse((fake_home / "Library/Fonts/.home-manager-fonts-version").exists())
+        self.assertEqual(rime_userdb.read_bytes(), b"cantonese-user-dictionary")
+        self.assertTrue(rime_conflict.is_symlink())
+        self.assertEqual(
+            (fake_home / "Library/Rime/default.custom.yaml.backup-test").read_text(),
+            "user unmanaged override\n",
+        )
+        ssh_config = fake_home / ".ssh/config"
+        self.assertFalse(ssh_config.is_symlink())
+        self.assertEqual(ssh_config.stat().st_mode & 0o777, 0o600)
+        ssh_config_text = ssh_config.read_text()
+        self.assertIn("Include config.d/*.conf", ssh_config_text)
+        self.assertIn("ControlMaster auto", ssh_config_text)
+
+        ssh_sops = fake_home / ".ssh/config.d/10-tailscale-sops.conf"
+        self.assertFalse(ssh_sops.is_symlink())
+        self.assertEqual(ssh_sops.stat().st_mode & 0o777, 0o600)
+        self.assertIn("Host tailnet-box", ssh_sops.read_text())
+
+        self.assertTrue((fake_home / "bin/ai-sandbox.sh").is_symlink())
+        self.assertTrue((fake_home / ".config/herdr-core/config.toml").is_file())
+
+        # Exercise rendered aic/aim helpers from .zshrc in an isolated Git repo.
+        repo = self.base / "repo with spaces"
+        nested = repo / "nested"
+        nested.mkdir(parents=True)
+        commit_calls = self.base / "commit-calls.jsonl"
+        mock_commit = mock_bin / "dotfiles-git-commit"
+        mock_commit.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "with open(os.environ['COMMIT_TEST_CALLS'], 'a') as f:\n"
+            "    f.write(json.dumps({'cwd': os.getcwd(), 'args': sys.argv[1:]}) + '\\n')\n"
+        )
+        mock_commit.chmod(0o755)
+        zsh_env = {
+            key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+        }
+        zsh_env.update(
+            HOME=str(fake_home),
+            PATH=str(mock_bin) + os.pathsep + os.environ["PATH"],
+            COMMIT_TEST_CALLS=str(commit_calls),
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            TERM="dumb",
+        )
+        subprocess.check_call(["git", "-C", str(repo), "init", "-q"], env=zsh_env)
+        (repo / "staged.txt").write_text("staged\n")
+        subprocess.check_call(["git", "-C", str(repo), "add", "staged.txt"], env=zsh_env)
+
+        zshrc = (fake_home / ".zshrc").read_text()
+        self.assertNotIn("/nix/store", zshrc)
+        run_aim = subprocess.run(
+            ["zsh", "-f", "-c", f'source "{fake_home}/.zshrc"\nPATH="{mock_bin}:$PATH"\naim'],
+            cwd=nested,
+            env=zsh_env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(run_aim.returncode, 0)
+        self.assertIn("staged changes", run_aim.stderr)
+        self.assertFalse(commit_calls.exists())
+
+        run_aic = subprocess.run(
+            [
+                "zsh",
+                "-f",
+                "-c",
+                f'source "{fake_home}/.zshrc"\nPATH="{mock_bin}:$PATH"\naic --model test\nprintf "%s" "$PWD"',
+            ],
+            cwd=nested,
+            env=zsh_env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(run_aic.returncode, 0, run_aic.stderr)
+        self.assertEqual(run_aic.stdout, str(nested))
+        recorded = [json.loads(line) for line in commit_calls.read_text().splitlines()]
+        self.assertEqual(len(recorded), 1)
+        self.assertEqual(recorded[0]["cwd"], str(repo))
+        self.assertEqual(
+            recorded[0]["args"],
+            ["--mode", "all", "--repo", str(repo), "--model", "test"],
+        )
 
     def test_flakes_configuration_is_idempotent(self):
         variables = {

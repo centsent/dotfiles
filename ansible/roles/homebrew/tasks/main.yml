@@ -21,12 +21,62 @@
     - not homebrew_stat_intel.stat.exists
   changed_when: true
 
+- name: Tap Homebrew repositories
+  community.general.homebrew_tap:
+    name: "{{ homebrew_taps }}"
+    state: present
+  environment:
+    PATH: "/opt/homebrew/bin:/usr/local/bin:{{ ansible_facts['env']['PATH'] }}"
+  when: homebrew_taps | length > 0
+
 - name: Install Homebrew packages
   community.general.homebrew:
     name: "{{ homebrew_packages }}"
     state: present
+  environment:
+    PATH: "/opt/homebrew/bin:/usr/local/bin:{{ ansible_facts['env']['PATH'] }}"
+  when: homebrew_packages | length > 0
+
+- name: Filter out casks already installed externally in /Applications
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_facts['python']['executable'] }}"
+      - -c
+      - |
+        import json, os, subprocess, sys
+        casks = json.loads(sys.argv[1])
+        out = subprocess.check_output(["brew", "info", "--cask", "--json=v2", *casks], text=True)
+        keep = []
+        for c in json.loads(out)["casks"]:
+            if c.get("installed") is not None:
+                keep.append(c["token"])
+                continue
+            apps = [
+                a["app"][0]
+                for a in c.get("artifacts", [])
+                if isinstance(a, dict) and "app" in a
+            ]
+            if apps and all(os.path.exists(f"/Applications/{app}") for app in apps):
+                continue
+            keep.append(c["token"])
+        print(json.dumps(keep))
+      - "{{ homebrew_casks | to_json }}"
+  environment:
+    PATH: "/opt/homebrew/bin:/usr/local/bin:{{ ansible_facts['env']['PATH'] }}"
+  register: homebrew_filtered_casks
+  changed_when: false
+  check_mode: false
+  when:
+    - homebrew_casks | length > 0
+    - homebrew_stat_apple.stat.exists or homebrew_stat_intel.stat.exists or not ansible_check_mode
 
 - name: Install Homebrew packages (cask)
   community.general.homebrew_cask:
-    name: "{{ homebrew_casks }}"
+    name: "{{ homebrew_filtered_casks.stdout | from_json }}"
     state: present
+    accept_external_apps: true
+  environment:
+    PATH: "/opt/homebrew/bin:/usr/local/bin:{{ ansible_facts['env']['PATH'] }}"
+  when:
+    - homebrew_filtered_casks is not skipped
+    - (homebrew_filtered_casks.stdout | from_json) | length > 0

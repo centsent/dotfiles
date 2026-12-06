@@ -1,0 +1,25 @@
+---
+- name: Inspect legacy Home Manager and sops-nix paths
+  ansible.builtin.stat:
+    path: "{{ macos_home_dir }}/{{ item }}"
+    follow: false
+  loop: "{{ macos_home_legacy_links }}"
+  register: macos_home_legacy_stats
+
+- name: Unlink legacy Nix store and sops-nix symlinks
+  ansible.builtin.file:
+    path: "{{ item.stat.path }}"
+    state: absent
+  loop: "{{ macos_home_legacy_stats.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.stat.islnk | default(false)
+    - >-
+      item.stat.lnk_source.startswith('/nix/store/') or
+      '/.config/sops-nix/' in item.stat.lnk_source
+
+- name: Remove legacy Home Manager font bundle directory
+  ansible.builtin.file:
+    path: "{{ macos_home_dir }}/Library/Fonts/HomeManager"
+    state: absent
