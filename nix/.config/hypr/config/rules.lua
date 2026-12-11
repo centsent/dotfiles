@@ -49,6 +49,7 @@ hl.window_rule({ match = { class = "^(mpv|vlc|imv|org.gnome.Loupe)$" }, opacity 
 hl.window_rule({ match = { class = "^(AndroidEmulator|Emulator)$" }, opacity = "1.0 1.0" })
 hl.window_rule({ match = { class = "^(qemu-system-.*)$" }, opacity = "1.0 1.0" })
 hl.window_rule({ match = { class = "jetbrains-studio" }, opacity = "1.0 1.0" })
+hl.window_rule({ match = { class = "^(com\\.gentty\\.ai_hub)$" }, opacity = "0.96 0.90" })
 
 -- Floating Windows
 hl.window_rule({ match = { class = "(wpa_gui|pavucontrol|blueman-manager)" }, float = true })
@@ -56,6 +57,12 @@ hl.window_rule({ match = { class = ".*kitty.*" }, float = true })
 hl.window_rule({ match = { title = "^(Open File|Select a File|Choose wallpaper|Open Folder|Save As|Library|File Upload)(.*)$" }, float = true })
 hl.window_rule({ match = { class = ".*telegram.*|wechat" }, float = true })
 hl.window_rule({ match = { class = "Emulator" }, float = true })
+hl.window_rule({
+    match  = { class = "^(com\\.gentty\\.ai_hub)$", title = "^(AI Hub Quick)$" },
+    float  = true,
+    size   = { 980, 680 },
+    center = true,
+})
 
 -- ----------------- General Rules -----------------
 hl.window_rule({ match = { class = ".*" }, suppress_event = "maximize" })

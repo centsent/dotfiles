@@ -4,6 +4,7 @@ Run with: python3 nix/tests/test_zsh_aliases.py
 Requires nix, zsh, and git. The dotfiles-git-commit executable is mocked; no AI requests are made.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -210,6 +211,16 @@ class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
         )
         mock_claude.chmod(0o755)
 
+        mock_pi = self.mock_bin / "pi"
+        mock_pi.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "with open(os.environ['AGENT_TEST_CALLS'], 'a') as f:\n"
+            "    f.write(json.dumps({'tool': 'pi', 'args': sys.argv[1:]}) + '\\n')\n"
+            "sys.exit(0)\n"
+        )
+        mock_pi.chmod(0o755)
+
         mock_magpie = self.mock_bin / "magpie"
         mock_magpie.write_text(
             f"#!{sys.executable}\n"
@@ -274,6 +285,8 @@ class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
         self.assertIn("--bg", run_call["args"])
         self.assertIn("--keep", run_call["args"])
         self.assertIn("agy-demorepo", run_call["args"])
+        expected_space = "sp" + hashlib.sha256(str(self.work).encode("utf-8")).hexdigest()[:32]
+        self.assertIn(f"herdr.space={expected_space}", run_call["args"])
         self.assertEqual(run_call["args"][-2:], ["agy", "--dangerously-skip-permissions"])
         self.assertEqual(calls[-1], {"tool": "hc", "args": ["attach", "t42"]})
 
@@ -319,6 +332,47 @@ class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
             run_call["args"][-4:],
             ["claude", "--model", "hub/group/claude-fable", "--dangerously-skip-permissions"],
         )
+
+    def test_interactive_pty_pi_runs_through_herdr_and_bypasses_non_interactive(self):
+        rc = self.run_in_pty("pi")
+        self.assertEqual(rc, 0)
+        calls = self.read_calls()
+        run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
+        self.assertIn("--bg", run_call["args"])
+        self.assertIn("--keep", run_call["args"])
+        self.assertIn("pi-demorepo", run_call["args"])
+        self.assertIn("agent=pi", run_call["args"])
+        self.assertEqual(run_call["args"][-1:], ["pi"])
+        self.assertEqual(calls[-1], {"tool": "hc", "args": ["attach", "t42"]})
+
+        # Value-taking option (`--model list`) does not falsely trigger subcommand bypass.
+        if self.calls.exists():
+            self.calls.unlink()
+        rc = self.run_in_pty("pi --model list")
+        self.assertEqual(rc, 0)
+        calls = self.read_calls()
+        run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
+        self.assertEqual(run_call["args"][-3:], ["pi", "--model", "list"])
+
+        # Non-interactive Pi flags/subcommands and bypass vars invoke pi directly.
+        for label, cmd, extra_env in (
+            ("print_flag", 'pi -p "hello"', None),
+            ("mode_json", 'pi --mode json "hello"', None),
+            ("mode_rpc_eq", "pi --mode=rpc", None),
+            ("list_models", "pi --list-models", None),
+            ("list_subcmd", "pi list", None),
+            ("auth_subcmd", "pi auth check", None),
+            ("inside_herdr", "pi", {"HC_TERMINAL_ID": "t9"}),
+            ("explicit_bypass", "pi", {"HC_BYPASS": "1"}),
+        ):
+            with self.subTest(case=label):
+                if self.calls.exists():
+                    self.calls.unlink()
+                rc = self.run_in_pty(cmd, extra_env=extra_env)
+                self.assertEqual(rc, 0)
+                calls = self.read_calls()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertEqual(calls[0]["tool"], "pi")
 
 
 if __name__ == "__main__":

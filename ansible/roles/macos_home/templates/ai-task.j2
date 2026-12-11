@@ -2,4 +2,14 @@
 set -euo pipefail
 
 export PATH="$HOME/.local/bin:/opt/local/bin:/opt/local/sbin:/usr/local/bin:$HOME/.local/share/mise/shims:$PATH"
-exec python3 "{{ macos_home_repo_root }}/nix/modules/core/ai-task.py" "$@"
+AI_HUB_DIR="${AI_HUB_DIR:-$HOME/workspace/ai-hub}"
+VENV_DIR="${AI_HUB_VENV_DIR:-$HOME/.local/share/ai-assistant/.venv}"
+if [ -d "$AI_HUB_DIR/src/ai_hub" ]; then
+  export PYTHONPATH="$AI_HUB_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+  exec python3 -m ai_hub.ai_task "$@"
+elif [ -x "$VENV_DIR/bin/ai-task" ]; then
+  exec "$VENV_DIR/bin/ai-task" "$@"
+else
+  echo "ai-task: ai-hub not found at $AI_HUB_DIR (clone ~/workspace/ai-hub or set AI_HUB_DIR)" >&2
+  exit 1
+fi

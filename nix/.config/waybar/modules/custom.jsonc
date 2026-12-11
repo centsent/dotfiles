@@ -8,5 +8,13 @@
   "custom/wallpaper": {
     "format": " ",
     "on-click": "~/.config/hypr/scripts/wallpaper.sh"
+  },
+  "custom/ai-hub": {
+    "exec": "ai-hub-waybar",
+    "return-type": "json",
+    "interval": 5,
+    "tooltip": true,
+    "on-click": "ai-hub-toggle",
+    "on-click-right": "ai-hub-app"
   }
 }

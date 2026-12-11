@@ -15,6 +15,8 @@ hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(menu))
 hl.bind(mainMod .. " + F", hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("hyprlock"))
 hl.bind(mainMod .. " + CTRL + X", hl.dsp.exec_cmd(logout))
+hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("ai-hub-toggle"))
+hl.bind(mainMod .. " + CTRL + A", hl.dsp.exec_cmd("ai-hub-app"))
 hl.bind(mainMod .. " + SHIFT + A", hl.dsp.exec_cmd("flameshot gui"))
 hl.bind(mainMod .. " + CTRL + SHIFT + A", hl.dsp.exec_cmd("hyprshot -m region --clipboard-only"))
 

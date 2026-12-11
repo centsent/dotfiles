@@ -10,3 +10,24 @@
   color: @pink;
   font-size: 14px;
 }
+
+#custom-ai-hub {
+  color: @mauve;
+}
+
+#custom-ai-hub.idle {
+  color: @green;
+}
+
+#custom-ai-hub.working {
+  color: @blue;
+  font-weight: 700;
+}
+
+#custom-ai-hub.paced {
+  color: @peach;
+}
+
+#custom-ai-hub.offline {
+  color: @overlay0;
+}

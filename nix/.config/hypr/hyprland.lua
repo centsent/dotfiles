@@ -1,15 +1,22 @@
-require("config.variables")
-require("config.env")
-require("config.monitors")
-require("config.input")
-require("config.general")
-require("config.decoration")
-require("config.animations")
-require("config.gestures")
-require("config.layout")
-require("config.rules")
-require("config.binds")
-require("config.exec")
+local configDir = (os.getenv("HOME") or "") .. "/.config/hypr/config/"
+
+for _, mod in ipairs({
+    "variables",
+    "env",
+    "monitors",
+    "input",
+    "general",
+    "decoration",
+    "animations",
+    "gestures",
+    "layout",
+    "rules",
+    "binds",
+    "exec",
+}) do
+    package.loaded["config." .. mod] = nil
+    dofile(configDir .. mod .. ".lua")
+end
 
 hl.config({
     misc = {

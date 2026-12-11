@@ -40,5 +40,17 @@ in
       mimeType = [ "x-scheme-handler/obsidian" ];
       categories = [ "Office" ];
     };
+
+    "ai-hub" = {
+      name = "AI Hub";
+      comment = "Federated AI Hub native workbench";
+      exec = "ai-hub-app";
+      icon = "utilities-terminal";
+      terminal = false;
+      categories = [
+        "Development"
+        "Utility"
+      ];
+    };
   };
 }

@@ -50,10 +50,21 @@ class HomeConfigurationsTest(unittest.TestCase):
                 self.assertIn("dotfiles-tools-sync", config["packages"])
                 self.assertIn("dotfiles-doom-sync", config["packages"])
                 self.assertIn("dotfiles-git-commit", config["packages"])
+                self.assertIn("local-llm-sync", config["packages"])
+                self.assertIn("llama-qwen4-server", config["packages"])
+                self.assertIn("qwen4", config["packages"])
+                self.assertIn("qwen4-web-mcp", config["packages"])
+                self.assertIn("qwen4-obsidian-mcp", config["packages"])
+                self.assertIn("qwen4-lora-to-gguf", config["packages"])
+                self.assertIn("qwen4-obsidian-sft", config["packages"])
                 self.assertIn("ai-sandbox", config["packages"])
                 self.assertIn("ai-task", config["packages"])
                 self.assertIn("ai-assistant-sync", config["packages"])
                 self.assertIn("ai-assistant-run", config["packages"])
+                self.assertIn("ai-web", config["packages"])
+                self.assertIn("ai-hub-app", config["packages"])
+                self.assertIn("ai-hub-toggle", config["packages"])
+                self.assertIn("ai-hub-waybar", config["packages"])
                 for script in config["activation"].values():
                     for command in (
                         "mise install",
@@ -63,6 +74,7 @@ class HomeConfigurationsTest(unittest.TestCase):
                         "ollama pull",
                         "ollama create",
                         "uv pip install",
+                        "local-llm-sync",
                     ):
                         self.assertNotIn(command, script)
                 self.assertEqual(config["tmuxPlugins"], 0)
