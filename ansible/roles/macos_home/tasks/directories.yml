@@ -16,6 +16,7 @@
     - .config/tmux
     - .config/yazi/plugins
     - .config/yazi/flavors
+    - .pi/agent
     - Library/Rime
 
 - name: Ensure SSH configuration directories exist

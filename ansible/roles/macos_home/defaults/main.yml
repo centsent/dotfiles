@@ -40,6 +40,8 @@ macos_home_config_trees:
     dest: "{{ macos_home_dir }}/.config/ghostty"
   - src: "{{ macos_home_repo_root }}/nix/.config/kitty"
     dest: "{{ macos_home_dir }}/.config/kitty"
+  - src: "{{ macos_home_repo_root }}/nix/.config/pi-hub-pack"
+    dest: "{{ macos_home_dir }}/.config/pi-hub-pack"
   - src: "{{ macos_home_repo_root }}/nix/.config/rime"
     dest: "{{ macos_home_dir }}/Library/Rime"
 

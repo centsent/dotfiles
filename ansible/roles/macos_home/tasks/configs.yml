@@ -42,6 +42,8 @@
       dest: .config/herdr-core/templates/gemini-auditor.md
     - src: herdr-core/templates/codex-advisor.md
       dest: .config/herdr-core/templates/codex-advisor.md
+    - src: herdr-core/templates/pi-agent.md
+      dest: .config/herdr-core/templates/pi-agent.md
   loop_control:
     label: "{{ item.dest }}"
 
@@ -96,3 +98,25 @@
       dest: .zshrc
   loop_control:
     label: "{{ item.dest }}"
+
+- name: Back up unmanaged Pi AGENTS.md before symlinking
+  ansible.builtin.include_tasks: backup-if-regular-file.yml
+  vars:
+    macos_home_target_paths:
+      - "{{ macos_home_dir }}/.pi/agent/AGENTS.md"
+
+- name: Symlink shared Pi global AGENTS.md
+  ansible.builtin.file:
+    src: "{{ macos_home_repo_root }}/nix/.config/pi-hub-pack/AGENTS.md"
+    dest: "{{ macos_home_dir }}/.pi/agent/AGENTS.md"
+    state: link
+    force: true
+
+- name: Merge managed baseline settings into Pi agent settings.json
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter }}"
+      - "{{ macos_home_repo_root }}/nix/.config/pi-hub-pack/sync-settings.py"
+      - "{{ macos_home_dir }}/.pi/agent/settings.json"
+  register: macos_home_pi_settings
+  changed_when: "macos_home_pi_settings.stdout | trim == 'CHANGED'"
