@@ -1,5 +1,5 @@
 GRUB_DISTRIBUTOR="Gentoo"
-GRUB_CMDLINE_LINUX_DEFAULT="{{ grub_cmdline_linux_default | default('amd_iommu=on iommu=pt nvidia_drm.modeset=1 gpu_unlock.targets=0000:2d:00.0') }}"
+GRUB_CMDLINE_LINUX_DEFAULT="{{ grub_cmdline_linux_default | default('amd_iommu=on iommu=pt nvidia_drm.modeset=1 nvidia_drm.fbdev=1 gpu_unlock.targets=0000:2d:00.0') }}"
 GRUB_GFXMODE=1920x1080
 GRUB_DISABLE_LINUX_PARTUUID=false
 GRUB_DISABLE_OS_PROBER=false

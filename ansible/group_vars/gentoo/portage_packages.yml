@@ -1,5 +1,6 @@
 ---
 portage_packages:
+  - app-admin/eclean-kernel
   - app-arch/7zip
   - app-crypt/swtpm
   - app-containers/podman
@@ -11,6 +12,11 @@ portage_packages:
   - app-emulation/spice
   - app-emulation/virt-manager
   - app-emulation/virt-viewer
+  - app-i18n/fcitx
+  - app-i18n/fcitx-configtool
+  - app-i18n/fcitx-gtk
+  - app-i18n/fcitx-qt
+  - app-i18n/fcitx-rime
   - app-misc/mkcert
   - app-misc/tmux
   - app-office/libreoffice
@@ -24,6 +30,8 @@ portage_packages:
   - dev-util/android-sdk-cmdline-tools
   - gui-apps/tuigreet
   - gui-libs/greetd
+  - gui-terms/alacritty
+  - gui-terms/ghostty
   - media-gfx/flameshot
   - media-fonts/font-isas-misc
   - media-fonts/arphicfonts
@@ -55,7 +63,5 @@ portage_packages:
   - www-client/google-chrome
   - x11-apps/mesa-progs
   - x11-drivers/nvidia-drivers
-  - x11-terms/alacritty
-  - x11-terms/ghostty
   - x11-terms/kitty
   - x11-themes/papirus-icon-theme

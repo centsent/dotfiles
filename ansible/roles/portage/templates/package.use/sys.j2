@@ -3,6 +3,7 @@ x11-drivers/nvidia-drivers wayland
 # required by sys-kernel/gentoo-kernel-6.6.21::gentoo[initramfs]
 # required by virtual/dist-kernel-6.6.21::gentoo
 >=sys-kernel/installkernel-28 grub dracut
+app-admin/eclean-kernel zstd
 
 media-libs/gst-plugins-bad -X wayland vaapi
 media-libs/gst-plugins-base -X wayland
@@ -12,5 +13,7 @@ app-crypt/pinentry -qt5 -qt6 curses
 # required by gui-apps/swaync-0.10.1-r1::guru
 # required by swaync (argument)
 >=gui-libs/gtk-layer-shell-0.8.2 vala introspection
+gui-libs/gtk4-layer-shell vala introspection
+media-libs/freetype brotli
 
 x11-drivers/nvidia-drivers dist-kernel persistenced

@@ -23,11 +23,6 @@ portage_overlays:
 
   - name: gentoo-zh
     packages:
-      - app-i18n/fcitx
-      - app-i18n/fcitx-rime
-      - app-i18n/fcitx-qt
-      - app-i18n/fcitx-gtk
-      - app-i18n/fcitx-configtool
       - net-misc/rustdesk
 
   - name: jaredallard

@@ -14,7 +14,8 @@ RUSTFLAGS="${RUSTFLAGS} -C target-cpu=native"
 LC_MESSAGES=C.utf8
 
 MAKEOPTS="{{ portage_makeopts | default('-j' ~ make_jobs ~ ' -l' ~ make_load) }}"
-EMERGE_DEFAULT_OPTS="{{ portage_emerge_default_opts | default('--jobs=' ~ emerge_jobs ~ ' --load-average=' ~ emerge_load ~ ' --keep-going') }}"
+EMERGE_DEFAULT_OPTS="{{ portage_emerge_default_opts | default('--jobs=' ~ emerge_jobs ~ ' --load-average=' ~ emerge_load ~ ' --keep-going --getbinpkg --binpkg-respect-use=y') }}"
+FEATURES="{{ portage_features | default('binpkg-request-signature') }}"
 PORTAGE_NICENESS="{{ portage_niceness | default(15) }}"
 PORTAGE_IONICE_COMMAND="{{ portage_ionice_command | default('ionice -c 3 -p \\${PID}') }}"
 PORTAGE_COMPRESS="{{ portage_compress | default('zstd') }}"

@@ -9,7 +9,9 @@
     mode: '0755'
   loop:
     - systemd
+    - systemd/journald.conf.d
     - sysctl.d
+    - dracut.conf.d
 
 - name: Configure zram-generator
   become: "{{ system_tuning_apply_live | bool }}"
@@ -30,6 +32,25 @@
     group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
     mode: '0644'
   notify: Reload sysctl
+
+- name: Configure systemd-journald disk retention
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.builtin.template:
+    src: journald-workstation.conf.j2
+    dest: "{{ system_tuning_etc_dir }}/systemd/journald.conf.d/99-workstation.conf"
+    owner: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    mode: '0644'
+  notify: Restart systemd-journald
+
+- name: Configure dracut hostonly zstd initramfs
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.builtin.template:
+    src: dracut-workstation.conf.j2
+    dest: "{{ system_tuning_etc_dir }}/dracut.conf.d/50-workstation.conf"
+    owner: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    mode: '0644'
 
 # Keep /tmp active sockets intact during live provisioning by updating fstab only;
 # the tmpfs mount takes effect cleanly on the next boot.

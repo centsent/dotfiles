@@ -589,6 +589,7 @@ class ProvisioningTest(AnsibleFixture):
         self.assertIn("amd_iommu=on", rendered)
         self.assertIn("iommu=pt", rendered)
         self.assertIn("nvidia_drm.modeset=1", rendered)
+        self.assertIn("nvidia_drm.fbdev=1", rendered)
 
     def test_portage_configure_files_cleans_stale_backups_and_converges(self):
         role = self.base / "roles/portage_cfg"
@@ -628,6 +629,8 @@ class ProvisioningTest(AnsibleFixture):
             etc_portage / "package.use/sys.dist_0000",
             etc_portage / "package.use/sys.dist_0000.dist_0000",
             etc_portage / "package.use/00cpu-flags",
+            etc_portage / "package.use/installkernel",
+            etc_portage / "package.accept_keywords/v2ray",
             etc_portage / "package.mask/ell",
             etc_portage / "repos.conf/eselect-repo.conf~",
         ]
@@ -674,8 +677,10 @@ class ProvisioningTest(AnsibleFixture):
         make_conf = (etc_portage / "make.conf").read_text()
         self.assertIn('MAKEOPTS="-j16 -l24"', make_conf)
         self.assertIn(
-            'EMERGE_DEFAULT_OPTS="--jobs=4 --load-average=28 --keep-going"', make_conf
+            'EMERGE_DEFAULT_OPTS="--jobs=4 --load-average=28 --keep-going --getbinpkg --binpkg-respect-use=y"',
+            make_conf,
         )
+        self.assertIn('FEATURES="binpkg-request-signature"', make_conf)
         self.assertIn('PORTAGE_NICENESS="15"', make_conf)
         self.assertIn('PORTAGE_IONICE_COMMAND="ionice -c 3 -p \\${PID}"', make_conf)
         self.assertIn('PORTAGE_COMPRESS="zstd"', make_conf)
@@ -723,8 +728,17 @@ class ProvisioningTest(AnsibleFixture):
         self.play(tuning_tasks, tuning_vars)
 
         zram_conf = (etc_dir / "systemd/zram-generator.conf").read_text()
-        self.assertIn("zram-size = min(ram / 4, 32768)", zram_conf)
+        self.assertIn("zram-size = min(ram / 2, 65536)", zram_conf)
         self.assertIn("compression-algorithm = zstd", zram_conf)
+
+        journald_conf = (
+            etc_dir / "systemd/journald.conf.d/99-workstation.conf"
+        ).read_text()
+        self.assertIn("SystemMaxUse=1G", journald_conf)
+
+        dracut_conf = (etc_dir / "dracut.conf.d/50-workstation.conf").read_text()
+        self.assertIn('hostonly="yes"', dracut_conf)
+        self.assertIn('compress="zstd"', dracut_conf)
 
         sysctl_conf = (etc_dir / "sysctl.d/99-workstation-tuning.conf").read_text()
         for expected in (
@@ -748,10 +762,13 @@ class ProvisioningTest(AnsibleFixture):
                 "state": "running",
                 "config": {"0": "0-31", "1": "0-31"},
                 "live": {"0": "0-31", "1": "0-31"},
+                "emulator_config": "0-31",
+                "emulator_live": "0-31",
             },
             "win11-looking-glass": {
                 "state": "shut off",
                 "config": {"0": "0-31", "1": "0-31"},
+                "emulator_config": "0-31",
             },
         }
         state_path.write_text(json.dumps(initial_state))
@@ -788,6 +805,24 @@ class ProvisioningTest(AnsibleFixture):
             "        dom['config'][vcpu] = cpuset\n"
             "    if '--live' in flags:\n"
             "        dom['live'][vcpu] = cpuset\n"
+            "    with open(state_file, 'w') as f:\n"
+            "        json.dump(data, f)\n"
+            "    sys.exit(0)\n"
+            "if cmd == 'emulatorpin':\n"
+            "    rest = args[2:]\n"
+            "    flags = [a for a in rest if a.startswith('--')]\n"
+            "    pos = [a for a in rest if not a.startswith('--')]\n"
+            "    if not pos:\n"
+            "        key = 'emulator_live' if '--live' in flags else 'emulator_config'\n"
+            "        print('emulator: CPU Affinity')\n"
+            "        print('----------------------------------')\n"
+            "        print(f'       *: {dom[key]}')\n"
+            "        sys.exit(0)\n"
+            "    cpuset = pos[0]\n"
+            "    if '--config' in flags:\n"
+            "        dom['emulator_config'] = cpuset\n"
+            "    if '--live' in flags:\n"
+            "        dom['emulator_live'] = cpuset\n"
             "    with open(state_file, 'w') as f:\n"
             "        json.dump(data, f)\n"
             "    sys.exit(0)\n"
@@ -846,6 +881,15 @@ class ProvisioningTest(AnsibleFixture):
         self.assertEqual(
             updated_state["win11-looking-glass"]["config"],
             {"0": "8-15,24-31", "1": "8-15,24-31"},
+        )
+        self.assertEqual(
+            updated_state["rancher-manager"]["emulator_config"], "8-15,24-31"
+        )
+        self.assertEqual(
+            updated_state["rancher-manager"]["emulator_live"], "8-15,24-31"
+        )
+        self.assertEqual(
+            updated_state["win11-looking-glass"]["emulator_config"], "8-15,24-31"
         )
 
         repeat_output = self.play(pin_tasks, pin_vars)

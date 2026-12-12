@@ -20,6 +20,7 @@
         else:
             check_scopes = [["--config"]]
         mismatches = {}
+        emulator_scopes = []
         for scope in check_scopes:
             out = subprocess.check_output(
                 ["virsh", "--connect", uri, "vcpupin", domain, *scope],
@@ -29,7 +30,15 @@
                 match = re.match(r"^\s*(\d+)\s+(\S+)\s*$", line)
                 if match and match.group(2) != cpuset:
                     mismatches.setdefault(match.group(1), []).extend(scope)
-        if not mismatches:
+            emu_out = subprocess.check_output(
+                ["virsh", "--connect", uri, "emulatorpin", domain, *scope],
+                text=True,
+            )
+            for line in emu_out.splitlines():
+                match = re.match(r"^\s*\*:\s+(\S+)\s*$", line)
+                if match and match.group(1) != cpuset:
+                    emulator_scopes.extend(scope)
+        if not mismatches and not emulator_scopes:
             print("UNCHANGED")
             sys.exit(0)
         if check_mode == "1":
@@ -38,6 +47,12 @@
         for vcpu, flags in sorted(mismatches.items(), key=lambda kv: int(kv[0])):
             subprocess.run(
                 ["virsh", "--connect", uri, "vcpupin", domain, vcpu, cpuset, *flags],
+                stdout=subprocess.DEVNULL,
+                check=True,
+            )
+        if emulator_scopes:
+            subprocess.run(
+                ["virsh", "--connect", uri, "emulatorpin", domain, cpuset, *emulator_scopes],
                 stdout=subprocess.DEVNULL,
                 check=True,
             )

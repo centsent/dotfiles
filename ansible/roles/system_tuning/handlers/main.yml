@@ -30,3 +30,12 @@
   when:
     - system_tuning_apply_live | bool
     - not ansible_check_mode
+
+- name: Restart systemd-journald
+  become: true
+  ansible.builtin.systemd:
+    name: systemd-journald.service
+    state: restarted
+  when:
+    - system_tuning_apply_live | bool
+    - not ansible_check_mode

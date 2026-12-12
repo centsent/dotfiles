@@ -37,10 +37,12 @@
         - '*.dist_*'
         - '*~'
         - '00cpu-flags'
+        - 'installkernel'
     - dir: package.accept_keywords
       patterns:
         - '*.dist_*'
         - '*~'
+        - 'v2ray'
     - dir: package.mask
       patterns:
         - '*.dist_*'

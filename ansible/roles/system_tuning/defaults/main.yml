@@ -18,9 +18,11 @@ system_tuning_enabled_units:
   - fstrim.timer
 
 system_tuning_zram_device: zram0
-system_tuning_zram_size: "min(ram / 4, 32768)"
+system_tuning_zram_size: "min(ram / 2, 65536)"
 system_tuning_zram_compression: zstd
 system_tuning_zram_priority: 100
+system_tuning_journald_max_use: 1G
+system_tuning_dracut_compress: zstd
 
 system_tuning_sysctls:
   vm.swappiness: 100
