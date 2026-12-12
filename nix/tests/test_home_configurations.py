@@ -25,6 +25,9 @@ class HomeConfigurationsTest(unittest.TestCase):
                       mise = c.programs.mise.enable;
                       miseTarget = c.xdg.configFile."mise".target;
                       miseSource = c.xdg.configFile."mise".source;
+                      piPackTarget = c.xdg.configFile."pi-hub-pack".target;
+                      piPackSource = c.xdg.configFile."pi-hub-pack".source;
+                      piAgentsMd = c.home.file.".pi/agent/AGENTS.md".source;
                       shell = c.programs.zsh.initContent;
                       activation = builtins.mapAttrs (_: action: action.data) c.home.activation;
                       packages = map (p: p.pname or p.name) c.home.packages;
@@ -45,6 +48,10 @@ class HomeConfigurationsTest(unittest.TestCase):
                 self.assertTrue(config["mise"])
                 self.assertEqual(config["miseTarget"], ".config/mise")
                 self.assertTrue(config["miseSource"].endswith("/.config/mise"))
+                self.assertEqual(config["piPackTarget"], ".config/pi-hub-pack")
+                self.assertTrue(config["piPackSource"].endswith("/.config/pi-hub-pack"))
+                self.assertTrue(config["piAgentsMd"].endswith("/.config/pi-hub-pack/AGENTS.md"))
+                self.assertIn("piAgentSettings", config["activation"])
                 self.assertIn("/bin/mise activate zsh", config["shell"])
                 self.assertNotIn("$HOME/.local/bin/mise", config["shell"])
                 self.assertIn("dotfiles-tools-sync", config["packages"])
