@@ -31,6 +31,7 @@ unfocused-split-opacity = 0.9
 
 # ----------------------------------------------------------------- Font
 font-family = "FiraCode Nerd Font Mono"
+font-family = "Sarasa Term TC"
 font-size = 16
 
 # Programming ligatures on, discretionary ones off: `!=` and `=>` reading as
@@ -87,6 +88,7 @@ confirm-close-surface = false
 # Keeps Ghostty's processes in their own cgroup, so a runaway child cannot
 # take the whole terminal's scheduling slice down with it.
 linux-cgroup = always
+gtk-single-instance = true
 
 # ----------------------------------------------------------------- Quick terminal
 # A drop-down terminal that slides in over whatever is on screen — the fastest
@@ -114,9 +116,9 @@ clipboard-paste-protection = true
 clipboard-trim-trailing-spaces = true
 
 # ----------------------------------------------------------------- Behaviour
-# Bytes, not lines — the old value of 10000 here meant 10KB of scrollback,
-# roughly two screenfuls. 64MB is the rough equivalent of kitty's 100k lines.
-scrollback-limit = 67108864
+# Bytes, not lines — 24MB gives ~200k+ lines of scrollback per surface while
+# keeping GPU VRAM consumption bounded on an 8GB RTX 3070.
+scrollback-limit = 25165824
 
 link-url = true
 
@@ -125,4 +127,4 @@ link-url = true
 # integration covers what tmux would otherwise provide for a single window,
 # and it is what makes jump-to-prompt and the cursor-shape changes work.
 shell-integration = zsh
-shell-integration-features = cursor,sudo,title
+shell-integration-features = cursor,sudo,title,ssh-env

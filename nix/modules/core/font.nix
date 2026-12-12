@@ -28,15 +28,21 @@
     defaultFonts = {
       serif = [
         "Noto Serif"
-        "Noto Sans CJK SC"
+        "Noto Serif CJK TC"
+        "Noto Serif CJK HK"
+        "Noto Serif CJK SC"
       ];
       sansSerif = [
         "Inter"
+        "Noto Sans CJK TC"
+        "Noto Sans CJK HK"
         "Noto Sans CJK SC"
       ];
       monospace = [
         "FiraCode Nerd Font"
-        "Sarasa Gothic"
+        "Sarasa Term TC"
+        "Sarasa Term HC"
+        "Noto Sans CJK TC"
         "Noto Sans CJK SC"
       ];
       emoji = [ "Noto Color Emoji" ];
