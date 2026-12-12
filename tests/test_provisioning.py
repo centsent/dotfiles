@@ -355,6 +355,18 @@ class ProvisioningTest(AnsibleFixture):
 
         self.assertTrue((fake_home / "bin/ai-sandbox.sh").is_symlink())
         self.assertTrue((fake_home / ".config/herdr-core/config.toml").is_file())
+        self.assertTrue((fake_home / ".config/herdr-core/templates/pi-agent.md").is_file())
+        self.assertTrue((fake_home / ".config/pi-hub-pack/package.json").is_symlink())
+        self.assertTrue((fake_home / ".pi/agent/AGENTS.md").is_symlink())
+        pi_settings = fake_home / ".pi/agent/settings.json"
+        self.assertTrue(pi_settings.is_file())
+        self.assertFalse(pi_settings.is_symlink())
+        pi_settings_data = json.loads(pi_settings.read_text())
+        self.assertIn("~/.config/pi-hub-pack", pi_settings_data.get("packages", []))
+        self.assertEqual(pi_settings_data.get("theme"), "obsidian-oled")
+        self.assertEqual(pi_settings_data.get("defaultProvider"), "google-ai-ultra")
+        self.assertEqual(pi_settings_data.get("defaultModel"), "gemini-4-neon")
+        self.assertEqual(pi_settings_data.get("defaultThinkingLevel"), "xhigh")
 
         # Exercise rendered aic/aim helpers from .zshrc in an isolated Git repo.
         repo = self.base / "repo with spaces"
@@ -1115,6 +1127,27 @@ class ProvisioningTest(AnsibleFixture):
         rendered = config_dest.read_text()
         self.assertIn(f"'{sample_uri}'", rendered)
         self.assertNotIn("ENC[", rendered)
+
+    def test_greetd_template_launches_start_hyprland(self):
+        dest = self.base / "greetd-config.toml"
+        self.play(
+            [
+                {
+                    "ansible.builtin.template": {
+                        "src": str(ROLES / "greetd/templates/greetd-config.toml.j2"),
+                        "dest": str(dest),
+                        "mode": "0644",
+                    }
+                }
+            ],
+            {"ansible_facts": {"env": {"USER": "gentty"}}},
+        )
+        rendered = dest.read_text()
+        self.assertIn(
+            'command = "tuigreet --time --asterisks --remember --cmd start-hyprland"',
+            rendered,
+        )
+        self.assertIn('user = "gentty"', rendered)
 
 
 class StorageTest(AnsibleFixture):

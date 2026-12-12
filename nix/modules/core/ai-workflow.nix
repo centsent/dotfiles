@@ -1,4 +1,9 @@
-{ pkgs, lib, ... }:
+{
+  pkgs,
+  lib,
+  flake,
+  ...
+}:
 let
   aiSandboxPkg = pkgs.writeShellApplication {
     name = "ai-sandbox";
@@ -296,9 +301,19 @@ in
 
   # Keep ~/bin/ai-sandbox.sh compatibility path documented in the workflow spec.
   home.file."bin/ai-sandbox.sh".source = "${aiSandboxPkg}/bin/ai-sandbox";
+  home.file.".pi/agent/AGENTS.md".source = "${flake}/.config/pi-hub-pack/AGENTS.md";
+
+  home.activation.piAgentSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    ${pkgs.python3}/bin/python3 ${flake}/.config/pi-hub-pack/sync-settings.py \
+      "$HOME/.pi/agent/settings.json" "~/.config/pi-hub-pack" >/dev/null
+  '';
 
   # Herdr (herdr-core) configuration and ready-made coding agent templates.
   xdg.configFile = {
+    "pi-hub-pack" = {
+      source = "${flake}/.config/pi-hub-pack";
+      recursive = true;
+    };
     "herdr-core/config.toml".text = ''
       shell = ["zsh"]
       draft_wait = 15
@@ -395,6 +410,7 @@ in
         Environment = [
           "PATH=%h/.pi/agent/bin:%h/.local/bin:%h/.bun/bin:%h/.nix-profile/bin:%h/.local/share/mise/shims:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
           "AGY_CLI_OSC7501=on"
+          "PI_PROGRAM_STATUS=1"
         ];
         Restart = "on-failure";
         RestartSec = 3;
