@@ -1,0 +1,29 @@
+{
+  "name": "@gentty/pi-hub-pack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cross-machine AI Hub extensions, skills, prompts, and Obsidian OLED theme for Pi 1.10+",
+  "keywords": ["pi-package"],
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/workspace-trust.ts",
+      "./extensions/dynamic-env.ts",
+      "./extensions/guardrails-rtk.ts",
+      "./extensions/ai-hub-router.ts",
+      "./extensions/handoff.ts",
+      "./extensions/notify.ts",
+      "./extensions/plan-mode/index.ts"
+    ],
+    "skills": ["./skills"],
+    "prompts": ["./prompts/*.md"],
+    "themes": ["./themes/*.json"],
+    "changelogPath": ""
+  }
+}
