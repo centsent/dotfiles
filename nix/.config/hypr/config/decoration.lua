@@ -2,6 +2,7 @@ hl.config({
     decoration = {
         dim_special = 0.2,
         rounding = 6,
+        rounding_power = 2.0,
 
         -- Global window transparency. This used to live as a catch-all `.*`
         -- window rule in rules.lua; as a decoration default it is easier to

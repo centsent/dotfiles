@@ -16,6 +16,27 @@ hl.config({
 		resize_corner = 4,
 		allow_tearing = false,
 
+		snap = {
+			enabled = true,
+			window_gap = 10,
+			monitor_gap = 10,
+			border_overlap = false,
+		},
+
 		layout = "dwindle",
+	},
+	xwayland = {
+		force_zero_scaling = true,
+	},
+	render = {
+		direct_scanout = 1,
+	},
+	cursor = {
+		no_hardware_cursors = 2,
+		hide_on_key_press = true,
+	},
+	ecosystem = {
+		no_update_news = true,
+		no_donation_nag = true,
 	},
 })

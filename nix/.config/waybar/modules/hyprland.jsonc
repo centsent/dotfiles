@@ -9,7 +9,10 @@
     "separate-outputs": true,
     "rewrite": {
       "": "󰣨 Gentoo",
+      "firefox": "Firefox",
       "firefox-esr": "Firefox",
+      "google-chrome": "Chrome",
+      "com.mitchellh.ghostty": "Ghostty",
       "jetbrains-studio": "Android Studio",
       "(.*)obsidian(.*)": "Obsidian",
       "(.*)telegram(.*)": "Telegram",

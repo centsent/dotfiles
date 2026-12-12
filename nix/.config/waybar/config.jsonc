@@ -42,7 +42,7 @@
   // Not on the bar — kept so it can be dropped back into modules-left.
   "disk": {
     "format": "{percentage_used}% ",
-    "on-click": "kitty yazi"
+    "on-click": "kitty --class kitty-yazi yazi"
   },
   "tray": {
     "icon-size": 16,
@@ -63,7 +63,7 @@
       "warning": 70,
       "critical": 90
     },
-    "on-click": "kitty btop"
+    "on-click": "kitty --class kitty-btop btop"
   },
   "memory": {
     "tooltip": true,
@@ -74,6 +74,6 @@
       "warning": 75,
       "critical": 90
     },
-    "on-click": "kitty btop"
+    "on-click": "kitty --class kitty-btop btop"
   }
 }

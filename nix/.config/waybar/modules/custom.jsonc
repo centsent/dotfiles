@@ -7,7 +7,7 @@
   },
   "custom/wallpaper": {
     "format": " ",
-    "on-click": "~/.config/hypr/scripts/wallpaper.sh"
+    "on-click": "~/.config/hypr/scripts/wallpaper.sh --once"
   },
   "custom/ai-hub": {
     "exec": "ai-hub-waybar",

@@ -14,10 +14,10 @@ hl.workspace_rule({ workspace = "8", monitor = "HDMI-A-1", default_name = "" 
 hl.window_rule({ match = { class = "Alacritty" }, workspace = "1" })
 
 -- Browser (Workspace 2)
-hl.window_rule({ match = { class = "firefox-esr|chromium" }, workspace = "2" })
+hl.window_rule({ match = { class = "^(firefox|firefox-esr|chromium)$" }, workspace = "2" })
 
 -- Notes (Workspace 3)
-hl.window_rule({ match = { class = ".*obsidian.*" }, workspace = "3" })
+hl.window_rule({ match = { class = "^(md\\.obsidian\\.Obsidian|[Oo]bsidian)$" }, workspace = "3" })
 
 -- Android (Workspace 4)
 hl.window_rule({ match = { class = "jetbrains-studio|code" }, workspace = "4" })
@@ -28,20 +28,17 @@ hl.window_rule({ match = { class = "Emulator" }, workspace = "4" })
 -- Social (Workspace 5)
 hl.window_rule({ match = { class = "^(org.telegram.desktop|wechat)$" }, workspace = "5", float = true })
 
--- Misc (Workspace 6)
-hl.window_rule({ match = { class = ".*kitty.*" }, workspace = "6" })
-
 -- ----------------- Visual Properties -----------------
 -- Opacity Rules
--- The global default now lives in decoration.lua (active 0.90 / inactive 0.80).
+-- The global default lives in decoration.lua (active 0.90 / inactive 0.80).
 -- Only deviations from it belong here.
 
--- No terminal rule here on purpose. Alacritty, kitty and ghostty each set
--- 0.85 in their own config, which also survives on macOS where none of these
--- rules exist. A rule on top would multiply rather than replace it: the old
--- `Alacritty 0.82` against the config's own alpha landed near 0.62, far darker
--- than either number reads as. The global default still applies, so a terminal
--- ends up around 0.77 active.
+-- Terminals manage their own 0.85 background opacity natively so foreground text
+-- stays crisp at 1.0 instead of multiplying with compositor active/inactive alpha.
+hl.window_rule({
+    match   = { class = "^(Alacritty|kitty|kitty-yazi|kitty-btop|kitty-float|com\\.mitchellh\\.ghostty)$" },
+    opacity = "1.0 1.0",
+})
 
 -- Kept fully opaque: transparency over video or a photo looks like a rendering
 -- fault, and the emulator has to show true colours to be worth anything.
@@ -53,7 +50,12 @@ hl.window_rule({ match = { class = "^(com\\.gentty\\.ai_hub)$" }, opacity = "0.9
 
 -- Floating Windows
 hl.window_rule({ match = { class = "(wpa_gui|pavucontrol|blueman-manager)" }, float = true })
-hl.window_rule({ match = { class = ".*kitty.*" }, float = true })
+hl.window_rule({
+    match  = { class = "^(kitty-yazi|kitty-btop|kitty-float)$" },
+    float  = true,
+    size   = { 1280, 800 },
+    center = true,
+})
 hl.window_rule({ match = { title = "^(Open File|Select a File|Choose wallpaper|Open Folder|Save As|Library|File Upload)(.*)$" }, float = true })
 hl.window_rule({ match = { class = ".*telegram.*|wechat" }, float = true })
 hl.window_rule({ match = { class = "Emulator" }, float = true })
@@ -69,6 +71,24 @@ hl.window_rule({ match = { class = ".*" }, suppress_event = "maximize" })
 
 -- ------------------ XWayland Rules -----------------
 hl.window_rule({ match = { xwayland = true }, border_color = "rgb(ff5555)" })
+hl.window_rule({
+    name  = "fix-xwayland-drags",
+    match = {
+        class      = "^$",
+        title      = "^$",
+        xwayland   = true,
+        float      = true,
+        fullscreen = false,
+        pin        = false,
+    },
+    no_focus = true,
+})
+
+-- ------------------ Layer Rules --------------------
+hl.layer_rule({ name = "blur-waybar", match = { namespace = "^waybar$" }, blur = true, ignore_alpha = 0.3 })
+hl.layer_rule({ name = "blur-swaync-cc", match = { namespace = "^swaync-control-center$" }, blur = true, ignore_alpha = 0.3 })
+hl.layer_rule({ name = "blur-swaync-notif", match = { namespace = "^swaync-notification-window$" }, blur = true, ignore_alpha = 0.3 })
+hl.layer_rule({ name = "blur-vicinae", match = { namespace = "^vicinae$" }, blur = true, ignore_alpha = 0.2 })
 
 -- ------------------ Flameshot Rules ----------------
 hl.window_rule({

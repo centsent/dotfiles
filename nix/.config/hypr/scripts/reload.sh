@@ -22,4 +22,5 @@ start() {
 
 start waybar
 start awww-daemon
+start ~/.config/hypr/scripts/wallpaper.sh --once
 start vicinae server
