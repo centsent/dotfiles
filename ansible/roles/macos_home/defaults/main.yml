@@ -48,8 +48,10 @@ macos_home_config_trees:
 macos_home_legacy_links:
   - .zshrc
   - .zshenv
+  - .zprofile
   - .ideavimrc
   - .ssh/config
+  - .config/direnv/direnvrc
   - .config/mise
   - .config/starship.toml
   - .config/topgrade.toml
@@ -61,4 +63,9 @@ macos_home_legacy_links:
   - .config/yazi/flavors/kanagawa.yazi
   - .config/fontconfig/conf.d/10-hm-fonts.conf
   - .config/fontconfig/conf.d/52-hm-default-fonts.conf
+  - .cache/.keep
+  - .cache/oh-my-zsh/.keep
+  - .local/state/.keep
+  - .local/state/home-manager/gcroots/current-home
+  - Applications/Home Manager Apps
   - Library/Fonts/.home-manager-fonts-version

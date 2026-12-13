@@ -269,6 +269,7 @@ class ProvisioningTest(AnsibleFixture):
     def test_macos_home_replaces_legacy_nix_links_preserves_rime_state_and_converges(self):
         fake_home = self.base / "home"
         fake_home.mkdir()
+        (fake_home / ".config/direnv").mkdir(parents=True)
         (fake_home / ".config/yazi/plugins").mkdir(parents=True)
         (fake_home / ".config/yazi/flavors").mkdir(parents=True)
         (fake_home / ".ssh").mkdir(mode=0o700)
@@ -278,6 +279,8 @@ class ProvisioningTest(AnsibleFixture):
         # Pre-seed legacy Home Manager /nix/store and sops-nix symlinks, plus
         # mutable Rime userdb state and an unmanaged conflicting leaf file.
         (fake_home / ".zshrc").symlink_to("/nix/store/fake-hm/.zshrc")
+        (fake_home / ".zprofile").symlink_to("/nix/store/fake-hm/.zprofile")
+        (fake_home / ".config/direnv/direnvrc").symlink_to("/nix/store/fake-hm/direnvrc")
         (fake_home / ".config/mise").symlink_to("/nix/store/fake-hm/.config/mise")
         (fake_home / ".config/yazi/plugins/office.yazi").symlink_to(
             "/nix/store/fake-hm/office.yazi"
@@ -333,6 +336,12 @@ class ProvisioningTest(AnsibleFixture):
             (ROOT / "nix/.config/mise/config.toml").resolve(),
         )
         self.assertTrue((fake_home / ".config/mise/conf.d/macos-cli.toml").is_file())
+        self.assertFalse((fake_home / ".config/direnv/direnvrc").is_symlink())
+        self.assertFalse((fake_home / ".config/direnv/direnvrc").exists())
+        zprofile = fake_home / ".zprofile"
+        self.assertFalse(zprofile.is_symlink())
+        self.assertTrue(zprofile.is_file())
+        self.assertNotIn("/nix/store", zprofile.read_text())
         self.assertFalse((fake_home / "Library/Fonts/HomeManager").exists())
         self.assertFalse((fake_home / "Library/Fonts/.home-manager-fonts-version").exists())
         self.assertEqual(rime_userdb.read_bytes(), b"cantonese-user-dictionary")
@@ -382,7 +391,9 @@ class ProvisioningTest(AnsibleFixture):
         )
         mock_commit.chmod(0o755)
         zsh_env = {
-            key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(("GIT_", "MISE_", "__MISE_"))
         }
         zsh_env.update(
             HOME=str(fake_home),
@@ -390,6 +401,8 @@ class ProvisioningTest(AnsibleFixture):
             COMMIT_TEST_CALLS=str(commit_calls),
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=os.devnull,
+            MISE_AUTO_INSTALL="0",
+            MISE_NOT_FOUND_AUTO_INSTALL="0",
             TERM="dumb",
         )
         subprocess.check_call(["git", "-C", str(repo), "init", "-q"], env=zsh_env)
@@ -429,6 +442,93 @@ class ProvisioningTest(AnsibleFixture):
         self.assertEqual(
             recorded[0]["args"],
             ["--mode", "all", "--repo", str(repo), "--model", "test"],
+        )
+
+        # Verify Mise shims on PATH initialize zoxide/starship and eza aliases
+        # accept positional path arguments even after macOS path_helper reorders PATH.
+        mise_shims = fake_home / ".local/share/mise/shims"
+        mise_shims.mkdir(parents=True, exist_ok=True)
+        eza_calls = self.base / "eza-calls.jsonl"
+        mock_zoxide = mise_shims / "zoxide"
+        mock_zoxide.unlink(missing_ok=True)
+        mock_zoxide.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if sys.argv[1:] == ['init', 'zsh']:\n"
+            "    print('z() { print -r -- \"z:$*\"; }; zi() { print -r -- \"zi:$*\"; }')\n"
+        )
+        mock_zoxide.chmod(0o755)
+        mock_starship = mise_shims / "starship"
+        mock_starship.unlink(missing_ok=True)
+        mock_starship.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if sys.argv[1:] == ['init', 'zsh']:\n"
+            "    print('PROMPT=\"STARSHIP_READY \"')\n"
+        )
+        mock_starship.chmod(0o755)
+        mock_eza = mise_shims / "eza"
+        mock_eza.unlink(missing_ok=True)
+        mock_eza.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "with open(os.environ['EZA_TEST_CALLS'], 'a') as f:\n"
+            "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        )
+        mock_eza.chmod(0o755)
+
+        zsh_bin = shutil.which("zsh") or "zsh"
+        clean_zsh_env = {
+            "HOME": str(fake_home),
+            "PATH": "/usr/bin:/bin",
+            "TERM": "xterm-256color",
+            "EZA_TEST_CALLS": str(eza_calls),
+        }
+        zsh_script = (
+            f'source "{fake_home}/.zshenv"\n'
+            'PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n'
+            f'source "{fake_home}/.zprofile"\n'
+            'print -r -- "PROFILE_PATH=$PATH"\n'
+            f'source "{fake_home}/.zshrc"\n'
+            'setopt aliases\n'
+            'print -r -- "Z_OUT=$(z foo)"\n'
+            'print -r -- "ZI_OUT=$(zi bar)"\n'
+            'print -r -- "PROMPT_OUT=$PROMPT"\n'
+            'l target-dir\n'
+            'ls target-dir\n'
+        )
+        shell_script = self.base / "verify-shell.zsh"
+        shell_script.write_text(zsh_script)
+        run_shell = subprocess.run(
+            [zsh_bin, "-f", str(shell_script)],
+            cwd=fake_home,
+            env=clean_zsh_env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(run_shell.returncode, 0, run_shell.stdout + run_shell.stderr)
+        profile_path_line = next(
+            line for line in run_shell.stdout.splitlines() if line.startswith("PROFILE_PATH=")
+        )
+        profile_entries = profile_path_line.split("=", 1)[1].split(":")
+        self.assertLess(
+            profile_entries.index(str(mise_shims)),
+            profile_entries.index("/usr/local/bin"),
+        )
+        self.assertLess(
+            profile_entries.index("/opt/local/bin"),
+            profile_entries.index("/usr/local/bin"),
+        )
+        self.assertIn("Z_OUT=z:foo", run_shell.stdout, run_shell.stderr)
+        self.assertIn("ZI_OUT=zi:bar", run_shell.stdout, run_shell.stderr)
+        self.assertIn("PROMPT_OUT=STARSHIP_READY ", run_shell.stdout, run_shell.stderr)
+        recorded_eza = [json.loads(line) for line in eza_calls.read_text().splitlines()]
+        self.assertEqual(
+            recorded_eza,
+            [
+                ["-al", "--icons=auto", "target-dir"],
+                ["--grid", "--color=auto", "--icons=auto", "--all", "target-dir"],
+            ],
         )
 
     def test_flakes_configuration_is_idempotent(self):

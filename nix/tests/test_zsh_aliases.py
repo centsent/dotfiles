@@ -152,6 +152,30 @@ class GitAliasesTest(unittest.TestCase):
                     ["--mode", expected_mode, "--repo", str(worktree)],
                 )
 
+    def test_eza_aliases_accept_positional_paths(self):
+        eza_calls = self.base / "eza-calls.jsonl"
+        mock_eza = self.base / "bin/eza"
+        mock_eza.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "with open(os.environ['EZA_TEST_CALLS'], 'a') as f:\n"
+            "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        )
+        mock_eza.chmod(0o755)
+        result = self.run_alias(
+            "setopt aliases\nl target-dir\nls target-dir",
+            EZA_TEST_CALLS=str(eza_calls),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        recorded = [json.loads(line) for line in eza_calls.read_text().splitlines()]
+        self.assertEqual(
+            recorded,
+            [
+                ["-al", "--icons=auto", "target-dir"],
+                ["--grid", "--color=auto", "--icons=auto", "--all", "target-dir"],
+            ],
+        )
+
 
 class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
     @classmethod

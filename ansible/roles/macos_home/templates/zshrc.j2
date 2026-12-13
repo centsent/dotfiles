@@ -4,6 +4,7 @@ typeset -U path cdpath fpath manpath
 # Re-assert PATH priority after macOS /etc/zprofile runs path_helper.
 path=(
   "$HOME/.local/bin"
+  "$HOME/.local/share/mise/shims"
   /opt/local/bin
   /opt/local/sbin
   /opt/local/libexec/ruby3.4/bin
@@ -28,6 +29,12 @@ fpath=(
   /usr/local/share/zsh/site-functions
   $fpath
 )
+
+if [[ -x /opt/local/bin/mise ]]; then
+  eval "$(/opt/local/bin/mise activate zsh)"
+elif command -v mise >/dev/null 2>&1; then
+  eval "$(mise activate zsh)"
+fi
 
 if [[ -r /opt/local/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
   source /opt/local/share/zsh-autosuggestions/zsh-autosuggestions.zsh
@@ -239,20 +246,14 @@ if [[ ${TERM:-} != "dumb" ]] && command -v starship >/dev/null 2>&1; then
   eval "$(starship init zsh)"
 fi
 
-if [[ -x /opt/local/bin/mise ]]; then
-  eval "$(/opt/local/bin/mise activate zsh)"
-elif command -v mise >/dev/null 2>&1; then
-  eval "$(mise activate zsh)"
-fi
-
 alias -- bw='bunx @bitwarden/cli@2026.8.0'
 alias -- copilot='bunx @github/copilot@1.0.83'
 alias -- ctx7='bunx ctx7@0.5.10'
 alias -- degit='bunx degit@3.10.0'
-alias -- l='eza -al --icons'
+alias -- l='eza -al --icons=auto'
 alias -- lighthouse='bunx lighthouse@13.4.1'
 alias -- ll='eza -l'
-alias -- ls='eza --grid --color --icons --all'
+alias -- ls='eza --grid --color=auto --icons=auto --all'
 alias -- npkill='bunx npkill@0.12.2'
 alias -- playwright='bunx @playwright/cli@0.1.19'
 alias -- pn='pnpm'

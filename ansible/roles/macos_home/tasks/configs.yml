@@ -94,6 +94,8 @@
       dest: .config/git/config
     - src: zshenv.j2
       dest: .zshenv
+    - src: zprofile.j2
+      dest: .zprofile
     - src: zshrc.j2
       dest: .zshrc
   loop_control:

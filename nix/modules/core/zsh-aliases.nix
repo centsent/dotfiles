@@ -2,8 +2,8 @@
 
 {
   programs.zsh.shellAliases = {
-    l = "eza -al --icons";
-    ls = "eza --grid --color --icons --all";
+    l = "eza -al --icons=auto";
+    ls = "eza --grid --color=auto --icons=auto --all";
     ll = "eza -l";
     tree = "eza --tree --git-ignore";
 
