@@ -1,5 +1,3 @@
-local configDir = (os.getenv("HOME") or "") .. "/.config/hypr/config/"
-
 for _, mod in ipairs({
     "variables",
     "env",
@@ -14,8 +12,7 @@ for _, mod in ipairs({
     "binds",
     "exec",
 }) do
-    package.loaded["config." .. mod] = nil
-    dofile(configDir .. mod .. ".lua")
+    require("config." .. mod)
 end
 
 hl.config({

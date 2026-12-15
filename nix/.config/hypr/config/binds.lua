@@ -1,4 +1,14 @@
-local vars = dofile((os.getenv("HOME") or "") .. "/.config/hypr/config/variables.lua")
+local ok, loadedVars = pcall(require, "config.variables")
+local rawVars = (ok and type(loadedVars) == "table") and loadedVars or {}
+local vars = {
+	terminal = rawVars.terminal or _G.terminal or "alacritty",
+	menu = rawVars.menu or _G.menu or "vicinae toggle",
+	fileManager = rawVars.fileManager or _G.fileManager or "EDITOR=nvim kitty --class kitty-yazi yazi",
+	browser = rawVars.browser or _G.browser or "firefox",
+	logout = rawVars.logout or _G.logout or "pkill Hyprland",
+	scriptsDir = rawVars.scriptsDir or _G.scriptsDir or "~/.config/hypr/scripts",
+	notificationCenter = rawVars.notificationCenter or _G.notificationCenter or "swaync-client -t -sw",
+}
 local mainMod = "SUPER"
 
 -- Core Actions
