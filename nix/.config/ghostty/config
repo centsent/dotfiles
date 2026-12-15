@@ -1,6 +1,6 @@
-# Ghostty — the plain-shell terminal, for work that should not land in the
-# long-lived tmux session alacritty opens: quick one-offs, anything that wants
-# a clean scrollback, and shell-integration features tmux would swallow.
+# Ghostty — starts zellij as its default terminal session (while alacritty
+# owns the long-lived tmux session). One-off commands passed via `ghostty -e`
+# still bypass `command` and run directly.
 #
 # Shares its look with alacritty/ and kitty/: Catppuccin Mocha, FiraCode Nerd
 # Font Mono at 16, 12px padding, 0.85 alpha. It also shares a keymap with
@@ -69,9 +69,8 @@ window-theme = ghostty
 gtk-tabs-location = top
 gtk-wide-tabs = false
 
-# This terminal is for throwaway work; restoring last session's windows at
-# login is the opposite of what it is for. Hyprland's exec.lua decides where
-# it lands.
+# Restoring last session's windows at login is left off; Hyprland's exec.lua
+# decides where it lands, and zellij owns session persistence.
 window-save-state = never
 
 # The size overlay on every resize is noise under a tiling compositor, where
@@ -82,7 +81,7 @@ resize-overlay = never
 # copy-on-select below.
 app-notifications = no-clipboard-copy
 
-# One-off shells: nothing here is worth a confirmation dialog on close.
+# zellij owns session persistence, so closing the window should not prompt.
 confirm-close-surface = false
 
 # Keeps Ghostty's processes in their own cgroup, so a runaway child cannot
@@ -123,8 +122,14 @@ scrollback-limit = 25165824
 link-url = true
 
 # ----------------------------------------------------------------- Shell
-# No multiplexer here by design — that is alacritty's job. Ghostty's own shell
-# integration covers what tmux would otherwise provide for a single window,
-# and it is what makes jump-to-prompt and the cursor-shape changes work.
-shell-integration = zsh
+# Launch zellij as the default terminal session on both Gentoo (Nix profile)
+# and macOS (Mise shims), falling back to a login shell if zellij is not
+# installed yet (e.g. a fresh macOS bootstrap before `dotfiles-tools-sync`).
+# `ghostty -e <cmd>` still overrides this to run one-off commands directly.
+command = shell:export PATH="${PATH:+$PATH:}$HOME/.nix-profile/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:/opt/local/bin:/usr/local/bin"; command -v zellij >/dev/null 2>&1 && exec zellij; exec "${SHELL:-/bin/zsh}" -l
+
+# `detect` avoids forcing ZDOTDIR injection into the zellij server process,
+# while still enabling Ghostty's shell integration automatically if `command`
+# is overridden back to a plain shell in local.conf.
+shell-integration = detect
 shell-integration-features = cursor,sudo,title,ssh-env
