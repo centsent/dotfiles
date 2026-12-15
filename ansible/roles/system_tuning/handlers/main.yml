@@ -39,3 +39,11 @@
   when:
     - system_tuning_apply_live | bool
     - not ansible_check_mode
+
+- name: Reload systemd manager configuration
+  become: true
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when:
+    - system_tuning_apply_live | bool
+    - not ansible_check_mode

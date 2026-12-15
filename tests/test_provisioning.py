@@ -366,6 +366,11 @@ class ProvisioningTest(AnsibleFixture):
         self.assertTrue((fake_home / ".config/herdr-core/config.toml").is_file())
         self.assertTrue((fake_home / ".config/herdr-core/templates/pi-agent.md").is_file())
         self.assertTrue((fake_home / ".config/pi-hub-pack/package.json").is_symlink())
+        self.assertTrue((fake_home / ".config/zellij/config.kdl").is_symlink())
+        self.assertEqual(
+            (fake_home / ".config/zellij/config.kdl").resolve(),
+            (ROOT / "nix/.config/zellij/config.kdl").resolve(),
+        )
         self.assertTrue((fake_home / ".pi/agent/AGENTS.md").is_symlink())
         pi_settings = fake_home / ".pi/agent/settings.json"
         self.assertTrue(pi_settings.is_file())
@@ -829,6 +834,7 @@ class ProvisioningTest(AnsibleFixture):
         tuning_vars = {
             "system_tuning_etc_dir": str(etc_dir),
             "system_tuning_apply_live": False,
+            "system_tuning_automount_resilient_mounts": [r"mnt-fluxo\x2dnas.mount"],
         }
         self.play(tuning_tasks, tuning_vars)
 
@@ -844,6 +850,33 @@ class ProvisioningTest(AnsibleFixture):
         dracut_conf = (etc_dir / "dracut.conf.d/50-workstation.conf").read_text()
         self.assertIn('hostonly="yes"', dracut_conf)
         self.assertIn('compress="zstd"', dracut_conf)
+
+        wait_online = (
+            etc_dir / "systemd/system/dhcpcd-wait-online.service"
+        ).read_text()
+        for expected in (
+            "After=dhcpcd.service network.target",
+            "Before=network-online.target shutdown.target",
+            "TimeoutStartSec=25s",
+            "limit=40",
+            "/usr/bin/ip -4 route show default",
+            "WantedBy=network-online.target",
+        ):
+            self.assertIn(expected, wait_online)
+
+        resilience_conf = (
+            etc_dir
+            / r"systemd/system/mnt-fluxo\x2dnas.mount.d/10-automount-resilience.conf"
+        ).read_text()
+        self.assertIn("StartLimitIntervalSec=0", resilience_conf)
+
+        gentoo_tuning = yaml.safe_load(
+            (ROOT / "ansible/group_vars/gentoo/system_tuning.yml").read_text()
+        )
+        self.assertIn(
+            r"mnt-fluxo\x2dnas.mount",
+            gentoo_tuning["system_tuning_automount_resilient_mounts"],
+        )
 
         sysctl_conf = (etc_dir / "sysctl.d/99-workstation-tuning.conf").read_text()
         for expected in (

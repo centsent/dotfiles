@@ -1,0 +1,18 @@
+# Managed by Ansible (system_tuning role)
+[Unit]
+Description=Wait for dhcpcd IPv4 default route
+Documentation=man:dhcpcd(8) man:systemd-networkd-wait-online.service(8)
+DefaultDependencies=no
+Conflicts=shutdown.target
+Wants=dhcpcd.service
+After=dhcpcd.service network.target
+Before=network-online.target shutdown.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec={{ (system_tuning_dhcpcd_wait_online_timeout | int) + 5 }}s
+ExecStart=/usr/bin/sh -c 'i=0; limit={{ (system_tuning_dhcpcd_wait_online_timeout | int) * 2 }}; while [ "$i" -lt "$limit" ]; do [ -n "$(/usr/bin/ip -4 route show default)" ] && exit 0; i=$((i + 1)); /usr/bin/sleep 0.5; done; [ -n "$(/usr/bin/ip -4 route show default)" ] && exit 0; echo "Timed out waiting for IPv4 default route" >&2; exit 1'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=network-online.target

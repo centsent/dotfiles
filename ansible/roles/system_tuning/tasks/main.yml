@@ -10,6 +10,7 @@
   loop:
     - systemd
     - systemd/journald.conf.d
+    - systemd/system
     - sysctl.d
     - dracut.conf.d
 
@@ -52,6 +53,38 @@
     group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
     mode: '0644'
 
+- name: Install dhcpcd wait-online systemd service
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.builtin.template:
+    src: dhcpcd-wait-online.service.j2
+    dest: "{{ system_tuning_etc_dir }}/systemd/system/dhcpcd-wait-online.service"
+    owner: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    mode: '0644'
+  when: system_tuning_manage_dhcpcd_wait_online | bool
+  notify: Reload systemd manager configuration
+
+- name: Ensure automount resilience drop-in directories exist
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.builtin.file:
+    path: "{{ system_tuning_etc_dir }}/systemd/system/{{ item }}.d"
+    state: directory
+    owner: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    mode: '0755'
+  loop: "{{ system_tuning_automount_resilient_mounts }}"
+
+- name: Disable start rate limiting for resilient automount units
+  become: "{{ system_tuning_apply_live | bool }}"
+  ansible.builtin.template:
+    src: automount-resilience.conf.j2
+    dest: "{{ system_tuning_etc_dir }}/systemd/system/{{ item }}.d/10-automount-resilience.conf"
+    owner: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    group: "{{ 'root' if (system_tuning_apply_live | bool) else omit }}"
+    mode: '0644'
+  loop: "{{ system_tuning_automount_resilient_mounts }}"
+  notify: Reload systemd manager configuration
+
 # Keep /tmp active sockets intact during live provisioning by updating fstab only;
 # the tmpfs mount takes effect cleanly on the next boot.
 - name: Configure /tmp as tmpfs in fstab
@@ -88,6 +121,17 @@
         enabled: true
         state: started
       loop: "{{ system_tuning_enabled_units }}"
+
+    - name: Enable dhcpcd wait-online service for network-online.target
+      ansible.builtin.systemd:
+        name: dhcpcd-wait-online.service
+        enabled: true
+        state: started
+        daemon_reload: true
+      when:
+        - system_tuning_manage_dhcpcd_wait_online | bool
+        - "'dhcpcd.service' in ansible_facts['services']"
+        - not (ansible_check_mode and 'dhcpcd-wait-online.service' not in ansible_facts['services'])
 
     - name: Ensure primary user belongs to pipewire realtime group
       ansible.builtin.user:

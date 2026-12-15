@@ -11,3 +11,8 @@ system_tuning_kvm_vcpu_pins:
     cpuset: "8-15,24-31"
   - domain: win11-looking-glass
     cpuset: "8-15,24-31"
+
+# Prevent transient boot/network races or NAS reboots from hitting
+# StartLimitBurst and permanently failing mnt-fluxo\x2dnas.automount.
+system_tuning_automount_resilient_mounts:
+  - 'mnt-fluxo\x2dnas.mount'

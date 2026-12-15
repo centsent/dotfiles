@@ -17,6 +17,13 @@ system_tuning_enabled_units:
   - chronyd.service
   - fstrim.timer
 
+system_tuning_manage_dhcpcd_wait_online: true
+system_tuning_dhcpcd_wait_online_timeout: 20
+
+# Mount units whose StartLimit should be disabled so transient boot/network
+# races or NAS outages never permanently fail their paired .automount unit.
+system_tuning_automount_resilient_mounts: []
+
 system_tuning_zram_device: zram0
 system_tuning_zram_size: "min(ram / 2, 65536)"
 system_tuning_zram_compression: zstd
