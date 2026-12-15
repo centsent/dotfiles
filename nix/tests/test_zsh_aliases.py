@@ -398,6 +398,56 @@ class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
                 self.assertEqual(len(calls), 1, calls)
                 self.assertEqual(calls[0]["tool"], "pi")
 
+    def test_interactive_pty_pif_passes_approve_and_skip_permissions(self):
+        rc = self.run_in_pty("pif")
+        self.assertEqual(rc, 0)
+        calls = self.read_calls()
+        run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
+        self.assertIn("pi-demorepo", run_call["args"])
+        self.assertIn("agent=pi", run_call["args"])
+        self.assertEqual(
+            run_call["args"][-3:],
+            ["pi", "--approve", "--dangerously-skip-permissions"],
+        )
+        self.assertEqual(calls[-1], {"tool": "hc", "args": ["attach", "t42"]})
+
+        # Forwarding extra arguments keeps both default flags before user arguments.
+        if self.calls.exists():
+            self.calls.unlink()
+        rc = self.run_in_pty("pif --model list")
+        self.assertEqual(rc, 0)
+        calls = self.read_calls()
+        run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
+        self.assertEqual(
+            run_call["args"][-5:],
+            ["pi", "--approve", "--dangerously-skip-permissions", "--model", "list"],
+        )
+
+        # Non-interactive/bypass runs still forward --approve --dangerously-skip-permissions.
+        for label, cmd, extra_env, expected_tail in (
+            (
+                "print_flag",
+                'pif -p "hello"',
+                None,
+                ["--approve", "--dangerously-skip-permissions", "-p", "hello"],
+            ),
+            (
+                "explicit_bypass",
+                "pif",
+                {"HC_BYPASS": "1"},
+                ["--approve", "--dangerously-skip-permissions"],
+            ),
+        ):
+            with self.subTest(case=label):
+                if self.calls.exists():
+                    self.calls.unlink()
+                rc = self.run_in_pty(cmd, extra_env=extra_env)
+                self.assertEqual(rc, 0)
+                calls = self.read_calls()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertEqual(calls[0]["tool"], "pi")
+                self.assertEqual(calls[0]["args"], expected_tail)
+
 
 if __name__ == "__main__":
     unittest.main()

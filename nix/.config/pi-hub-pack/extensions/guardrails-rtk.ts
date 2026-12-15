@@ -6,7 +6,9 @@
  * 2. Enforces Gentoo host-Python uv sync/venv flags only when /etc/gentoo-release exists.
  * 3. Guards high-risk bash commands (git push, rm -rf, sudo, chmod/chown 777) with an
  *    interactive permission prompt in TUI mode (emitting OSC 7501 blocked kind=permission)
- *    and hard-blocks in non-interactive mode.
+ *    and hard-blocks in non-interactive mode. Pass `--dangerously-skip-permissions`
+ *    (or `PI_DANGEROUSLY_SKIP_PERMISSIONS=1`) to bypass these high-risk bash prompts
+ *    while keeping secret-file, `.env`/`.git`, `--no-verify`, and Gentoo `uv` guardrails.
  * 4. Transparently routes eligible single-command read/test bash invocations through `rtk`
  *    (Rust Token Killer) when installed, falling back cleanly if absent.
  */
@@ -74,6 +76,27 @@ export default function guardrailsRtkExtension(pi: ExtensionAPI): void {
 	const isGentoo = process.platform === "linux" && existsSync("/etc/gentoo-release");
 	const rtkBin = process.env.PI_DISABLE_RTK === "1" ? null : findExecutable("rtk");
 
+	pi.registerFlag("dangerously-skip-permissions", {
+		description: "Skip high-risk bash permission prompts (secret-file guardrails still apply)",
+		type: "boolean",
+		default: false,
+	});
+
+	function shouldSkipPermissions(): boolean {
+		return (
+			pi.getFlag("dangerously-skip-permissions") === true ||
+			process.env.PI_DANGEROUSLY_SKIP_PERMISSIONS === "1"
+		);
+	}
+
+	pi.on("session_start", async (_event, ctx) => {
+		if (!ctx.hasUI) return;
+		ctx.ui.setStatus(
+			"guardrails",
+			shouldSkipPermissions() ? ctx.ui.theme.fg("warning", "skip-perms") : undefined,
+		);
+	});
+
 	const secretFiles = new Set([
 		resolve(home, ".pi", "agent", "auth.json"),
 		resolve(home, ".pi", "agent", "mcp-auth.json"),
@@ -137,7 +160,7 @@ export default function guardrailsRtkExtension(pi: ExtensionAPI): void {
 		}
 
 		const matchedRisk = HIGH_RISK_BASH_PATTERNS.find(({ pattern }) => pattern.test(trimmed));
-		if (matchedRisk) {
+		if (matchedRisk && !shouldSkipPermissions()) {
 			if (!ctx.hasUI || ctx.mode !== "tui") {
 				return {
 					block: true,

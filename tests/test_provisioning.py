@@ -411,6 +411,11 @@ class ProvisioningTest(AnsibleFixture):
 
         zshrc = (fake_home / ".zshrc").read_text()
         self.assertNotIn("/nix/store", zshrc)
+        self.assertIn('pi() { _hc_interactive_agent pi pi -- "$@"; }', zshrc)
+        self.assertIn(
+            'pif() { _hc_interactive_agent pi pi --approve --dangerously-skip-permissions -- "$@"; }',
+            zshrc,
+        )
         run_aim = subprocess.run(
             ["zsh", "-f", "-c", f'source "{fake_home}/.zshrc"\nPATH="{mock_bin}:$PATH"\naim'],
             cwd=nested,

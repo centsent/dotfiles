@@ -240,5 +240,6 @@
         claude-fabel() { claudefable "$@"; }
         codexf() { _hc_interactive_agent codex codex --no-daemon --dangerously-bypass-approvals-and-sandbox -- "$@"; }
         pi() { _hc_interactive_agent pi pi -- "$@"; }
+        pif() { _hc_interactive_agent pi pi --approve --dangerously-skip-permissions -- "$@"; }
   '';
 }

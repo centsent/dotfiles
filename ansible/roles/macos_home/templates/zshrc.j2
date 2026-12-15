@@ -124,19 +124,37 @@ _hc_interactive_agent() {
     direct=1
   else
     local skip_next=0
+    local check_mode_val=0
     local saw_positional=0
     local arg
     for arg in "$@"; do
+      if (( check_mode_val )); then
+        check_mode_val=0
+        case "$arg" in
+          json|rpc)
+            direct=1
+            break
+            ;;
+        esac
+        continue
+      fi
       if (( skip_next )); then
         skip_next=0
         continue
       fi
       case "$arg" in
-        -p|--print|--prompt|--print=*|--prompt=*|-h|--help|-v|-V|--version)
+        --)
+          break
+          ;;
+        -p|--print|--prompt|--print=*|--prompt=*|-h|--help|-v|-V|--version|--list-models|--list-models=*|--export|--export=*|--mode=json|--mode=rpc)
           direct=1
           break
           ;;
-        -i|--prompt-interactive|-r|--resume|--conversation|--model|--mode|--agent|--effort|--project|--add-dir|--settings|--log-file|-m|-s|-o)
+        --mode)
+          check_mode_val=1
+          continue
+          ;;
+        -i|--prompt-interactive|-r|--resume|--conversation|--model|--models|--provider|--api-key|--system-prompt|--append-system-prompt|--session|--session-id|--fork|--session-dir|--agent-dir|--agent|--effort|--thinking|--project|--add-dir|--settings|--log-file|--tools|-t|--exclude-tools|-xt|--extension|-e|--skill|--prompt-template|--theme|--use-theme|--tui-mode|--name|-n|-m|-s|-o)
           skip_next=1
           continue
           ;;
@@ -147,7 +165,7 @@ _hc_interactive_agent() {
           if (( ! saw_positional )); then
             saw_positional=1
             case "$arg" in
-              acp|agent|agents|changelog|conversations|help|install|mcp|mic-serve|models|plugin|plugins|remote-control|update|usage|exec|auth|login|logout|doctor|config|status)
+              acp|agent|agents|changelog|conversations|help|install|remove|uninstall|list|mcp|mic-serve|models|plugin|plugins|remote-control|update|usage|exec|auth|login|logout|doctor|config|status)
                 direct=1
                 break
                 ;;
@@ -228,6 +246,8 @@ claudefable() { _hc_interactive_agent claude-fable claude --model "$(_claude_fab
 claude-fable() { claudefable "$@"; }
 claude-fabel() { claudefable "$@"; }
 codexf() { _hc_interactive_agent codex codex --no-daemon --dangerously-bypass-approvals-and-sandbox -- "$@"; }
+pi() { _hc_interactive_agent pi pi -- "$@"; }
+pif() { _hc_interactive_agent pi pi --approve --dangerously-skip-permissions -- "$@"; }
 
 function y() {
   local tmp="$(mktemp -t "yazi-cwd.XXXXX")"
