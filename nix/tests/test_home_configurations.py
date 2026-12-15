@@ -33,6 +33,8 @@ class HomeConfigurationsTest(unittest.TestCase):
                       packages = map (p: p.pname or p.name) c.home.packages;
                       tmuxPlugins = builtins.length c.programs.tmux.plugins;
                       tmuxConfig = c.xdg.configFile."tmux/tmux.conf".enable;
+                      zellijTarget = c.xdg.configFile."zellij".target;
+                      zellijSource = c.xdg.configFile."zellij".source;
                       sshEnable = c.programs.ssh.enable;
                       sshSopsPath = c.sops.secrets.tailscale_ssh_config.path;
                       sshConfigText = c.home.file.".ssh/config".text;
@@ -86,6 +88,9 @@ class HomeConfigurationsTest(unittest.TestCase):
                         self.assertNotIn(command, script)
                 self.assertEqual(config["tmuxPlugins"], 0)
                 self.assertTrue(config["tmuxConfig"])
+                self.assertIn("zellij", config["packages"])
+                self.assertEqual(config["zellijTarget"], ".config/zellij")
+                self.assertTrue(config["zellijSource"].endswith("/.config/zellij"))
                 self.assertTrue(config["sshEnable"])
                 self.assertTrue(
                     config["sshSopsPath"].endswith(

@@ -13,6 +13,7 @@ import unittest
 NIX_CONFIG_DIR = Path(__file__).resolve().parents[1] / ".config"
 GHOSTTY_DIR = NIX_CONFIG_DIR / "ghostty"
 KITTY_DIR = NIX_CONFIG_DIR / "kitty"
+ZELLIJ_CONFIG = NIX_CONFIG_DIR / "zellij/config.kdl"
 
 
 def _parse_ghostty_command(config_text: str) -> str:
@@ -180,6 +181,55 @@ class TerminalZellijConfigTest(unittest.TestCase):
                 self.assertEqual(parsed["shell"], argv)
                 self.assertIn("+~/.nix-profile/bin", parsed["exe_search_path"])
                 self.assertIn("+~/.local/share/mise/shims", parsed["exe_search_path"])
+
+    def test_zellij_uses_tmux_keymap_and_validates(self):
+        config_text = ZELLIJ_CONFIG.read_text()
+        self.assertIn('default_mode "normal"', config_text)
+        self.assertIn("keybinds clear-defaults=true {", config_text)
+        for expected in (
+            'bind "Ctrl a" { SwitchToMode "tmux"; }',
+            'bind "Ctrl a" { Write 1; SwitchToMode "normal"; }',
+            'bind "-" "\\"" { NewPane "down"; SwitchToMode "normal"; }',
+            'bind "_" "%" "|" { NewPane "right"; SwitchToMode "normal"; }',
+            'bind "h" "Left" { MoveFocus "left"; SwitchToMode "normal"; }',
+            'bind "z" "+" { ToggleFocusFullscreen; SwitchToMode "normal"; }',
+            'bind "c" { NewTab; SwitchToMode "normal"; }',
+            'bind "Ctrl h" "p" { GoToPreviousTab; SwitchToMode "normal"; }',
+            'bind "Ctrl l" "n" { GoToNextTab; SwitchToMode "normal"; }',
+            'bind "Tab" { ToggleTab; SwitchToMode "normal"; }',
+            'bind "[" "Enter" { SwitchToMode "scroll"; }',
+            'bind "d" { Detach; }',
+            'bind "m" { ToggleMouseMode; SwitchToMode "normal"; }',
+        ):
+            self.assertIn(expected, config_text)
+
+        # Normal mode must only intercept Ctrl-a (matching tmux.conf.local's
+        # `unbind C-b` / `set -g prefix C-a`) so shells and editors stay collision-free.
+        normal_start = config_text.index("normal {") + len("normal {")
+        depth = 1
+        pos = normal_start
+        while depth > 0 and pos < len(config_text):
+            if config_text[pos] == "{":
+                depth += 1
+            elif config_text[pos] == "}":
+                depth -= 1
+            pos += 1
+        normal_block = config_text[normal_start : pos - 1]
+        normal_binds = [
+            line.strip()
+            for line in normal_block.splitlines()
+            if line.strip().startswith("bind ")
+        ]
+        self.assertEqual(normal_binds, ['bind "Ctrl a" { SwitchToMode "tmux"; }'])
+
+        if shutil.which("zellij"):
+            check = subprocess.run(
+                ["zellij", "--config", str(ZELLIJ_CONFIG), "setup", "--check"],
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn("[CONFIG FILE]: Well defined.", check.stdout)
 
 
 if __name__ == "__main__":

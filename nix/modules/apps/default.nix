@@ -10,5 +10,6 @@
     ./topgrade.nix
     ./tmux.nix
     ./yazi.nix
+    ./zellij.nix
   ];
 }

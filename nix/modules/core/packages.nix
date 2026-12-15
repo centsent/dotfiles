@@ -26,6 +26,5 @@
     wakatime-cli
     xcp
     yq
-    zellij
   ];
 }
