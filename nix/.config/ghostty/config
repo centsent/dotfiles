@@ -125,8 +125,11 @@ link-url = true
 # Launch zellij as the default terminal session on both Gentoo (Nix profile)
 # and macOS (Mise shims), falling back to a login shell if zellij is not
 # installed yet (e.g. a fresh macOS bootstrap before `dotfiles-tools-sync`).
+# Wrap in `/bin/sh -c '...'` inside `shell:` because macOS Ghostty passes
+# `.shell` commands verbatim to `/bin/bash --noprofile --norc -c "exec -l ..."`,
+# where leading shell builtins like `export` would fail (`exec: export: not found`).
 # `ghostty -e <cmd>` still overrides this to run one-off commands directly.
-command = shell:export PATH="${PATH:+$PATH:}$HOME/.nix-profile/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:/opt/local/bin:/usr/local/bin"; command -v zellij >/dev/null 2>&1 && exec zellij; exec "${SHELL:-/bin/zsh}" -l
+command = shell:/bin/sh -c 'export PATH="${PATH:+$PATH:}$HOME/.nix-profile/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:/opt/local/bin:/usr/local/bin"; command -v zellij >/dev/null 2>&1 && exec zellij; exec "${SHELL:-/bin/zsh}" -l'
 
 # `detect` avoids forcing ZDOTDIR injection into the zellij server process,
 # while still enabling Ghostty's shell integration automatically if `command`

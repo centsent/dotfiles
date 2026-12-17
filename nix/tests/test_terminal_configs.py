@@ -16,6 +16,29 @@ KITTY_DIR = NIX_CONFIG_DIR / "kitty"
 ZELLIJ_CONFIG = NIX_CONFIG_DIR / "zellij/config.kdl"
 
 
+def _find_ghostty_bin() -> str | None:
+    return shutil.which("ghostty") or next(
+        (
+            path
+            for path in ("/Applications/Ghostty.app/Contents/MacOS/ghostty",)
+            if os.access(path, os.X_OK)
+        ),
+        None,
+    )
+
+
+def _find_zellij_bin() -> str | None:
+    return shutil.which("zellij") or shutil.which(
+        "zellij",
+        path=os.pathsep.join(
+            [
+                str(Path.home() / ".local/share/mise/shims"),
+                str(Path.home() / ".nix-profile/bin"),
+            ]
+        ),
+    )
+
+
 def _parse_ghostty_command(config_text: str) -> str:
     for raw_line in config_text.splitlines():
         line = raw_line.strip()
@@ -118,15 +141,22 @@ class TerminalZellijConfigTest(unittest.TestCase):
         config_text = (GHOSTTY_DIR / "config").read_text()
         self.assertIn("shell-integration = detect", config_text)
         shell_cmd = _parse_ghostty_command(config_text)
+        # Linux Ghostty executes `.shell` via `/bin/sh -c <cmd>`.
         self._assert_launcher_behavior(["/bin/sh", "-c", shell_cmd])
+        # macOS Ghostty's `/usr/bin/login` wrapper invokes `/bin/bash --noprofile --norc -c "exec -l <cmd>"`,
+        # so `<cmd>` must start with an executable rather than a shell builtin (`export`).
+        self._assert_launcher_behavior(
+            ["/bin/bash", "--noprofile", "--norc", "-c", f"exec -l {shell_cmd}"]
+        )
 
-        if shutil.which("ghostty"):
+        ghostty_bin = _find_ghostty_bin()
+        if ghostty_bin:
             with tempfile.TemporaryDirectory(prefix="ghostty-validate-") as td:
-                cfg_root = Path(td)
+                cfg_root = Path(td) / "xdg"
                 shutil.copytree(GHOSTTY_DIR, cfg_root / "ghostty")
-                env = {**os.environ, "XDG_CONFIG_HOME": str(cfg_root)}
+                env = {**os.environ, "HOME": td, "XDG_CONFIG_HOME": str(cfg_root)}
                 validate = subprocess.run(
-                    ["ghostty", "+validate-config"],
+                    [ghostty_bin, "+validate-config"],
                     env=env,
                     text=True,
                     capture_output=True,
@@ -137,7 +167,7 @@ class TerminalZellijConfigTest(unittest.TestCase):
                     validate.stdout + validate.stderr,
                 )
                 shown = subprocess.check_output(
-                    ["ghostty", "+show-config", "--no-pager", "--changes-only"],
+                    [ghostty_bin, "+show-config", "--changes-only"],
                     env=env,
                     text=True,
                 )
@@ -151,13 +181,14 @@ class TerminalZellijConfigTest(unittest.TestCase):
         self.assertEqual(argv[:2], ["/bin/sh", "-c"])
         self._assert_launcher_behavior(argv)
 
-        if shutil.which("kitty"):
+        kitty_bin = shutil.which("kitty")
+        if kitty_bin:
             with tempfile.TemporaryDirectory(prefix="kitty-validate-") as td:
                 kitty_dir = Path(td) / "kitty"
                 shutil.copytree(KITTY_DIR, kitty_dir)
                 resolved_json = subprocess.check_output(
                     [
-                        "kitty",
+                        kitty_bin,
                         "+runpy",
                         (
                             "import json; "
@@ -222,9 +253,10 @@ class TerminalZellijConfigTest(unittest.TestCase):
         ]
         self.assertEqual(normal_binds, ['bind "Ctrl a" { SwitchToMode "tmux"; }'])
 
-        if shutil.which("zellij"):
+        zellij_bin = _find_zellij_bin()
+        if zellij_bin:
             check = subprocess.run(
-                ["zellij", "--config", str(ZELLIJ_CONFIG), "setup", "--check"],
+                [zellij_bin, "--config", str(ZELLIJ_CONFIG), "setup", "--check"],
                 text=True,
                 capture_output=True,
             )
