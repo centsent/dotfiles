@@ -1,4 +1,4 @@
-"""Verify Ghostty and Kitty default terminal configs launch zellij cleanly."""
+"""Verify Alacritty, Ghostty, and Kitty default terminal configs launch zellij cleanly."""
 
 import json
 import os
@@ -8,9 +8,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 NIX_CONFIG_DIR = Path(__file__).resolve().parents[1] / ".config"
+ALACRITTY_DIR = NIX_CONFIG_DIR / "alacritty"
 GHOSTTY_DIR = NIX_CONFIG_DIR / "ghostty"
 KITTY_DIR = NIX_CONFIG_DIR / "kitty"
 ZELLIJ_CONFIG = NIX_CONFIG_DIR / "zellij/config.kdl"
@@ -66,7 +68,12 @@ def _parse_kitty_shell_argv(config_text: str) -> list[str]:
 
 
 class TerminalZellijConfigTest(unittest.TestCase):
-    def _assert_launcher_behavior(self, argv: list[str]):
+    def _assert_launcher_behavior(
+        self,
+        argv: list[str],
+        expected_zellij_args: list[str] | None = None,
+    ):
+        expected_args = expected_zellij_args or []
         with tempfile.TemporaryDirectory(prefix="terminal-zellij-") as td:
             base = Path(td)
             fake_shell = base / "fake-zsh"
@@ -97,6 +104,7 @@ class TerminalZellijConfigTest(unittest.TestCase):
             )
             data_gentoo = json.loads(res_gentoo.stdout)
             self.assertEqual(data_gentoo["bin"], "gentoo-zellij")
+            self.assertEqual(data_gentoo["args"], expected_args)
             self.assertIn(str(gentoo_bin), data_gentoo["path"].split(":"))
             self.assertNotIn("", data_gentoo["path"].split(":"))
 
@@ -120,6 +128,7 @@ class TerminalZellijConfigTest(unittest.TestCase):
             )
             data_macos = json.loads(res_macos.stdout)
             self.assertEqual(data_macos["bin"], "macos-zellij")
+            self.assertEqual(data_macos["args"], expected_args)
             self.assertIn(str(macos_shims), data_macos["path"].split(":"))
             self.assertFalse(data_macos["path"].startswith(":"))
 
@@ -136,6 +145,13 @@ class TerminalZellijConfigTest(unittest.TestCase):
             data_fallback = json.loads(res_fallback.stdout)
             self.assertEqual(data_fallback["bin"], "fallback-shell")
             self.assertEqual(data_fallback["args"], ["-l"])
+
+    def test_alacritty_launches_zellij_main_session(self):
+        parsed = tomllib.loads((ALACRITTY_DIR / "alacritty.toml").read_text())
+        shell = parsed["terminal"]["shell"]
+        argv = [shell["program"], *shell.get("args", [])]
+        self.assertEqual(argv[:2], ["/bin/sh", "-c"])
+        self._assert_launcher_behavior(argv, expected_zellij_args=["attach", "-c", "main"])
 
     def test_ghostty_launches_zellij_and_validates(self):
         config_text = (GHOSTTY_DIR / "config").read_text()
@@ -216,6 +232,12 @@ class TerminalZellijConfigTest(unittest.TestCase):
     def test_zellij_uses_tmux_keymap_and_validates(self):
         config_text = ZELLIJ_CONFIG.read_text()
         self.assertIn('default_mode "normal"', config_text)
+        self.assertIn('default_layout "compact"', config_text)
+        self.assertIn("pane_frames false", config_text)
+        self.assertIn("simplified_ui true", config_text)
+        self.assertIn('theme "oh-my-tmux"', config_text)
+        self.assertIn("session_serialization true", config_text)
+        self.assertIn("serialize_pane_viewport true", config_text)
         self.assertIn("keybinds clear-defaults=true {", config_text)
         for expected in (
             'bind "Ctrl a" { SwitchToMode "tmux"; }',
@@ -234,8 +256,8 @@ class TerminalZellijConfigTest(unittest.TestCase):
         ):
             self.assertIn(expected, config_text)
 
-        # Normal mode must only intercept Ctrl-a (matching tmux.conf.local's
-        # `unbind C-b` / `set -g prefix C-a`) so shells and editors stay collision-free.
+        # Normal mode must only intercept Ctrl-a (`unbind C-b` / `prefix C-a`
+        # parity) so shells and editors stay collision-free.
         normal_start = config_text.index("normal {") + len("normal {")
         depth = 1
         pos = normal_start

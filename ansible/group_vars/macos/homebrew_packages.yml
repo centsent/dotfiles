@@ -1,9 +1,13 @@
 ---
-# Homebrew dropped pre-built Intel (x86_64) bottles; CLI packages come from
-# MacPorts (macports_packages.yml) and Mise (conf.d/macos-cli.toml).
-homebrew_packages: []
+# Homebrew dropped pre-built Intel (x86_64) bottles; general CLI packages come
+# from MacPorts (macports_packages.yml) and Mise (conf.d/macos-cli.toml).
+# Exception: `borders` (JankyBorders) is a tiny zero-dependency macOS-only C/ObjC
+# tool unavailable in MacPorts that compiles locally in seconds.
+homebrew_packages:
+  - felixkratz/formulae/borders
 
 homebrew_taps:
+  - felixkratz/formulae
   - nikitabobko/tap
 
 homebrew_casks:

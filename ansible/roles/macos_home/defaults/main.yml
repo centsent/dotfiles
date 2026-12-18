@@ -18,10 +18,6 @@ macos_home_git_sources:
     repo: https://github.com/Aloxaf/fzf-tab.git
     dest: "{{ macos_home_dir }}/.local/share/zsh/fzf-tab"
     version: 24105b15714bfec37989ed5c5b6e60f572253019
-  - name: oh-my-tmux
-    repo: https://github.com/gpakosz/.tmux.git
-    dest: "{{ macos_home_dir }}/.local/share/tmux/oh-my-tmux"
-    version: 58a3dcc0d718ec0fa1c0d5a2fddd640a1ad7a5b7
   - name: office.yazi
     repo: https://github.com/macydnah/office.yazi.git
     dest: "{{ macos_home_dir }}/.config/yazi/plugins/office.yazi"

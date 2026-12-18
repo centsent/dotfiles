@@ -1,15 +1,36 @@
+# AeroSpace — macOS tiling window manager (iMac Pro / MacBook).
+# Validated against AeroSpace 0.22.2-Beta (`aerospace reload-config --dry-run`).
+
 # =============================================================================
 # === MAIN SETTINGS
 # =============================================================================
+config-version = 2
+
+after-startup-command = [
+    'exec-and-forget borders style=round width=4.0 hidpi=on active_color=0xff8aadf4 inactive_color=0xff24273a blacklist="Raycast,Shottr,Pika"',
+]
 start-at-login = true
+auto-reload-config = true
+
+# Normalizations (prefer `join-with` in service mode over manual `split`)
+enable-normalization-flatten-containers = true
+enable-normalization-opposite-orientation-for-nested-containers = true
+
+# Layouts
+accordion-padding = 20
 default-root-container-layout = 'tiles'
+default-root-container-orientation = 'auto'
 
-# Normalizations
-enable-normalization-flatten-containers = false
-enable-normalization-opposite-orientation-for-nested-containers = false
-
-# Mouse behavior
+# Mouse & focus behavior (matches Hyprland `follow_mouse = 1`)
 on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
+focus-follows-mouse.enabled = true
+automatically-unhide-macos-hidden-apps = false
+
+# Keep workspaces 1..10 alive when empty so `workspace next|prev` is predictable
+persistent-workspaces = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+
+# Keep shortcuts consistent regardless of active macOS IME (ABC / Chinese)
+key-mapping.preset = 'qwerty'
 
 # =============================================================================
 # === GAPS
@@ -22,68 +43,69 @@ outer.bottom = 5
 outer.top = 5
 outer.right = 5
 
-
 # =============================================================================
 # === KEYBINDINGS
 # =============================================================================
 
 # --- Main Mode Bindings ---
+# Uses Alt as the primary WM modifier so macOS/app Cmd shortcuts (browser tabs
+# Cmd+1..9, bookmark/split Cmd+D, hard reload Cmd+Shift+R, screenshots) stay
+# intact, and avoids Ctrl+Alt+hjkl owned by Ghostty/Kitty splits.
 [mode.main.binding]
-# Focus navigation
-alt-j = 'focus --boundaries-action wrap-around-the-workspace left'
-alt-k = 'focus --boundaries-action wrap-around-the-workspace down'
-alt-l = 'focus --boundaries-action wrap-around-the-workspace up'
-alt-semicolon = 'focus --boundaries-action wrap-around-the-workspace right'
+# Focus navigation (Vim hjkl)
+alt-h = 'focus --boundaries-action wrap-around-the-workspace left'
+alt-j = 'focus --boundaries-action wrap-around-the-workspace down'
+alt-k = 'focus --boundaries-action wrap-around-the-workspace up'
+alt-l = 'focus --boundaries-action wrap-around-the-workspace right'
 
-# Move windows
-alt-shift-j = 'move left'
-alt-shift-k = 'move down'
-alt-shift-l = 'move up'
-alt-shift-semicolon = 'move right'
+# Move windows (Vim hjkl)
+alt-shift-h = 'move left'
+alt-shift-j = 'move down'
+alt-shift-k = 'move up'
+alt-shift-l = 'move right'
 
-# Layout and splitting
-alt-shift-h = 'split horizontal'
-alt-shift-v = 'split vertical'
+# Quick resize & layout toggles
+alt-minus = 'resize smart -50'
+alt-equal = 'resize smart +50'
 alt-f = 'fullscreen'
-alt-shift-s = 'layout v_accordion'
-alt-shift-w = 'layout h_accordion'
-alt-shift-e = 'layout tiles horizontal vertical'
+alt-shift-f = 'macos-native-fullscreen'
+alt-slash = 'layout tiles horizontal vertical'
+alt-comma = 'layout accordion horizontal vertical'
 alt-shift-space = 'layout floating tiling'
 
 # Workspace navigation
-cmd-1 = 'workspace 1'
-cmd-2 = 'workspace 2'
-cmd-3 = 'workspace 3'
-cmd-4 = 'workspace 4'
-cmd-5 = 'workspace 5'
-cmd-6 = 'workspace 6'
-cmd-7 = 'workspace 7'
-cmd-8 = 'workspace 8'
-cmd-9 = 'workspace 9'
-cmd-0 = 'workspace 10'
+alt-1 = 'workspace 1'
+alt-2 = 'workspace 2'
+alt-3 = 'workspace 3'
+alt-4 = 'workspace 4'
+alt-5 = 'workspace 5'
+alt-6 = 'workspace 6'
+alt-7 = 'workspace 7'
+alt-8 = 'workspace 8'
+alt-9 = 'workspace 9'
+alt-0 = 'workspace 10'
 
 # Move window to workspace
-cmd-shift-1 = 'move-node-to-workspace 1'
-cmd-shift-2 = 'move-node-to-workspace 2'
-cmd-shift-3 = 'move-node-to-workspace 3'
-cmd-shift-4 = 'move-node-to-workspace 4'
-cmd-shift-5 = 'move-node-to-workspace 5'
-cmd-shift-6 = 'move-node-to-workspace 6'
-cmd-shift-7 = 'move-node-to-workspace 7'
-cmd-shift-8 = 'move-node-to-workspace 8'
-cmd-shift-9 = 'move-node-to-workspace 9'
-cmd-shift-0 = 'move-node-to-workspace 10'
+alt-shift-1 = 'move-node-to-workspace 1'
+alt-shift-2 = 'move-node-to-workspace 2'
+alt-shift-3 = 'move-node-to-workspace 3'
+alt-shift-4 = 'move-node-to-workspace 4'
+alt-shift-5 = 'move-node-to-workspace 5'
+alt-shift-6 = 'move-node-to-workspace 6'
+alt-shift-7 = 'move-node-to-workspace 7'
+alt-shift-8 = 'move-node-to-workspace 8'
+alt-shift-9 = 'move-node-to-workspace 9'
+alt-shift-0 = 'move-node-to-workspace 10'
 
 # Workspace utilities
-cmd-d = 'workspace-back-and-forth'
+alt-tab = 'workspace-back-and-forth'
 alt-shift-tab = 'move-workspace-to-monitor --wrap-around next'
+cmd-ctrl-l = 'workspace --wrap-around next'
+cmd-ctrl-h = 'workspace --wrap-around prev'
 
-cmd-ctrl-l = "workspace next"
-cmd-ctrl-h = "workspace prev"
-
-# System
-cmd-shift-r = 'reload-config'
+# Modes
 alt-r = 'mode resize'
+alt-shift-semicolon = 'mode service'
 
 # --- Resize Mode Bindings ---
 [mode.resize.binding]
@@ -91,26 +113,58 @@ h = 'resize width -50'
 j = 'resize height +50'
 k = 'resize height -50'
 l = 'resize width +50'
+minus = 'resize smart -50'
+equal = 'resize smart +50'
+0 = 'balance-sizes'
 enter = 'mode main'
 esc = 'mode main'
+
+# --- Service Mode Bindings ---
+[mode.service.binding]
+esc = ['reload-config', 'mode main']
+r = ['flatten-workspace-tree', 'mode main']
+b = ['balance-sizes', 'mode main']
+f = ['layout floating tiling', 'mode main']
+backspace = ['close-all-windows-but-current', 'mode main']
+
+h = ['join-with left', 'mode main']
+j = ['join-with down', 'mode main']
+k = ['join-with up', 'mode main']
+l = ['join-with right', 'mode main']
+
+shift-h = ['swap left', 'mode main']
+shift-j = ['swap down', 'mode main']
+shift-k = ['swap up', 'mode main']
+shift-l = ['swap right', 'mode main']
 
 # =============================================================================
 # === WINDOW & WORKSPACE RULES
 # =============================================================================
 
-# Assign specific workspaces to the built-in monitor
+# Assign core workspaces to the built-in display (falling back to main if absent)
 [workspace-to-monitor-force-assignment]
-1 = 'built-in'
-2 = 'built-in'
-3 = 'built-in'
-4 = 'built-in'
-5 = 'built-in'
+1 = ['built-in', 'main']
+2 = ['built-in', 'main']
+3 = ['built-in', 'main']
+4 = ['built-in', 'main']
+5 = ['built-in', 'main']
 
-# --- Window Detection Rules ---
-
-# Floating window rules
+# --- Generic Floating Rules ---
+# `check-further-callbacks = true` prevents title rules from short-circuiting
+# workspace assignment rules below.
 [[on-window-detected]]
-if.window-title-regex-substring = 'setting'
+if.window-title-regex-substring = 'Picture-in-Picture'
+check-further-callbacks = true
+run = 'layout floating'
+
+[[on-window-detected]]
+if.window-title-regex-substring = '^Extension.*$'
+check-further-callbacks = true
+run = 'layout floating'
+
+# --- macOS & Utility Floating Rules ---
+[[on-window-detected]]
+if.app-id = 'com.apple.systempreferences'
 run = 'layout floating'
 
 [[on-window-detected]]
@@ -122,54 +176,118 @@ if.app-id = 'com.apple.Preview'
 run = 'layout floating'
 
 [[on-window-detected]]
-if.app-id = 'com.apple.iphonesimulator'
-run = ['layout floating', 'move-node-to-workspace 4']
-
-[[on-window-detected]]
-if.app-id = 'com.apple.AppStore'
-run = ['layout floating', 'move-node-to-workspace 5']
-
-[[on-window-detected]]
-if.window-title-regex-substring = 'Picture-in-Picture'
+if.app-id = 'com.apple.calculator'
 run = 'layout floating'
 
 [[on-window-detected]]
-if.window-title-regex-substring = '^Extension.*$'
+if.app-id = 'com.apple.ActivityMonitor'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.apple.archiveutility'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'cx.c3.theunarchiver'
 run = 'layout floating'
 
 [[on-window-detected]]
 if.app-id = 'cc.ffitch.shottr'
-if.window-title-regex-substring = 'shottr'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.superhighfives.Pika'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'dev.kdrag0n.MacVirt' # OrbStack
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'io.github.clash-verge-rev.clash-verge-rev' # Clash Verge
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'io.tailscale.ipn.macsys' # Tailscale
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.electron.ollama' # Ollama
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.if.Amphetamine'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'org.localsend.localsendApp' # LocalSend
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.colliderli.iina' # IINA
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.gentty.aihub.app' # AI Hub
 run = 'layout floating'
 
 [[on-window-detected]]
 if.app-id = 'com.linguee.DeepLCopyTranslator'
 run = 'layout floating'
 
-# Application-to-workspace rules
+# --- Application-to-Workspace Rules ---
+# Workspace 1: Terminal
 [[on-window-detected]]
 if.app-id = 'org.alacritty'
 run = 'move-node-to-workspace 1'
 
+# Workspace 2: Browser
 [[on-window-detected]]
 if.app-id = 'org.mozilla.firefox'
 run = 'move-node-to-workspace 2'
 
+# Workspace 3: Notes
 [[on-window-detected]]
-if.app-id = "md.obsidian"
-run = "move-node-to-workspace 3"
+if.app-id = 'md.obsidian'
+run = 'move-node-to-workspace 3'
+
+# Workspace 4: Dev / IDEs / Simulators
+[[on-window-detected]]
+if.app-id = 'com.apple.iphonesimulator'
+run = ['layout floating', 'move-node-to-workspace 4']
 
 [[on-window-detected]]
-if.app-id = "com.google.android.studio"
-run = "move-node-to-workspace 4"
+if.app-id = 'com.google.android.studio'
+run = 'move-node-to-workspace 4'
 
 [[on-window-detected]]
-if.app-id = "com.microsoft.VSCode"
-run = "move-node-to-workspace 4"
+if.app-id = 'com.apple.dt.Xcode'
+run = 'move-node-to-workspace 4'
 
 [[on-window-detected]]
-if.app-id = "dev.zed.Zed"
-run = "move-node-to-workspace 4"
+if.app-id = 'org.gnu.Emacs'
+run = 'move-node-to-workspace 4'
+
+[[on-window-detected]]
+if.app-id = 'io.beekeeperstudio.desktop'
+run = 'move-node-to-workspace 4'
+
+[[on-window-detected]]
+if.app-id = 'com.proxyman.NSProxy'
+run = 'move-node-to-workspace 4'
+
+[[on-window-detected]]
+if.app-id = 'com.microsoft.VSCode'
+run = 'move-node-to-workspace 4'
+
+[[on-window-detected]]
+if.app-id = 'dev.zed.Zed'
+run = 'move-node-to-workspace 4'
+
+# Workspace 5: Social / Store
+[[on-window-detected]]
+if.app-id = 'com.apple.AppStore'
+run = ['layout floating', 'move-node-to-workspace 5']
 
 [[on-window-detected]]
 if.app-id = 'ru.keepcoder.Telegram'

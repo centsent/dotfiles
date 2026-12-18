@@ -1,5 +1,5 @@
-// Zellij configuration — tmux-compatible keymap matching Oh My Tmux and
-// nix/.config/.tmux.conf.local (`Ctrl-a` prefix, `Ctrl-b` unbound).
+// Zellij configuration — tmux-compatible keymap (`Ctrl-a` prefix, `Ctrl-b`
+// unbound, preserving Oh My Tmux muscle memory after retiring tmux).
 //
 // `default_mode "normal"` with `keybinds clear-defaults=true` leaves every
 // key other than `Ctrl-a` untouched in normal mode, avoiding collisions with
@@ -8,13 +8,172 @@
 // Validated by `zellij --config nix/.config/zellij/config.kdl setup --check`.
 
 default_mode "normal"
+default_layout "compact"
+pane_frames false
+simplified_ui true
 mouse_mode true
 scrollback_editor "nvim"
 show_startup_tips false
+visual_bell false
+swap_layout_notification false
+session_serialization true
+serialize_pane_viewport true
+scrollback_lines_to_serialize 10000
+theme "oh-my-tmux"
+
+ui {
+    pane_frames {
+        rounded_corners false
+        hide_session_name false
+        border_style "single"
+        floating_border_style "single"
+        floating_border_rounded_corners false
+    }
+}
+
+// Palette ported from Oh My Tmux (`#080808` bar, `#303030` inactive border,
+// `#8a8a8a` inactive tabs, `#00afff` active tab & pane border, `#ffff00` mode
+// highlight, `#e4e4e4` text, `#5fff00` green, `#ff00af` pink, `#d70000` red).
+themes {
+    oh-my-tmux {
+        text_unselected {
+            base 228 228 228
+            background 8 8 8
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        text_selected {
+            base 228 228 228
+            background 48 48 48
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        ribbon_selected {
+            base 8 8 8
+            background 0 175 255
+            emphasis_0 135 0 0
+            emphasis_1 8 8 8
+            emphasis_2 48 48 48
+            emphasis_3 72 0 72
+        }
+        ribbon_unselected {
+            base 138 138 138
+            background 8 8 8
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        ribbon_hover {
+            base 228 228 228
+            background 48 48 48
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        table_title {
+            base 0 175 255
+            background 8 8 8
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        table_cell_selected {
+            base 228 228 228
+            background 48 48 48
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        table_cell_unselected {
+            base 228 228 228
+            background 8 8 8
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        list_selected {
+            base 228 228 228
+            background 48 48 48
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        list_unselected {
+            base 228 228 228
+            background 8 8 8
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 95 255 0
+            emphasis_3 255 0 175
+        }
+        frame_unselected {
+            base 48 48 48
+            background 8 8 8
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 138 138 138
+            emphasis_3 255 0 175
+        }
+        frame_selected {
+            base 0 175 255
+            background 8 8 8
+            emphasis_0 255 255 0
+            emphasis_1 0 175 255
+            emphasis_2 215 0 0
+            emphasis_3 255 0 175
+        }
+        frame_highlight {
+            base 255 255 0
+            background 8 8 8
+            emphasis_0 0 175 255
+            emphasis_1 255 0 175
+            emphasis_2 255 255 0
+            emphasis_3 255 255 0
+        }
+        exit_code_success {
+            base 95 255 0
+            background 8 8 8
+            emphasis_0 0 175 255
+            emphasis_1 8 8 8
+            emphasis_2 255 0 175
+            emphasis_3 255 255 0
+        }
+        exit_code_error {
+            base 215 0 0
+            background 8 8 8
+            emphasis_0 255 255 0
+            emphasis_1 255 0 175
+            emphasis_2 138 138 138
+            emphasis_3 0 175 255
+        }
+        multiplayer_user_colors {
+            player_1 0 175 255
+            player_2 255 255 0
+            player_3 255 0 175
+            player_4 95 255 0
+            player_5 215 0 0
+            player_6 228 228 228
+            player_7 138 138 138
+            player_8 0 175 255
+            player_9 255 255 0
+            player_10 255 0 175
+        }
+    }
+}
 
 keybinds clear-defaults=true {
     normal {
-        // Prefix key matching `set -g prefix C-a` in .tmux.conf.local.
+        // Prefix key (`Ctrl-a`).
         bind "Ctrl a" { SwitchToMode "tmux"; }
     }
 

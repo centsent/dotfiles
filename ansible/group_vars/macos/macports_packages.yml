@@ -13,7 +13,6 @@ macports_packages:
   - ripgrep
   - ruby34
   - sops
-  - tmux
   - tokei
   - topgrade
   - uv

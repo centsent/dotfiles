@@ -3,16 +3,16 @@
 #
 # The look is shared with kitty/ and ghostty/: Catppuccin Mocha, FiraCode
 # Nerd Font Mono at 16, 12px padding, 0.85 alpha. What differs is the role —
-# this is the only one of the three that starts tmux.
+# alacritty attaches to the long-lived `main` zellij session (while ghostty and
+# kitty open fresh zellij sessions).
 
 [general]
 import = ["~/.config/alacritty/mocha.toml"]
 live_config_reload = true
 
 [env]
-# Deliberately not the `alacritty` terminfo entry: this window spends its life
-# inside tmux and ssh sessions, and remote hosts reliably know xterm-256color
-# while very few ship alacritty's.
+# Deliberately not the `alacritty` terminfo entry: remote SSH hosts reliably
+# know xterm-256color while very few ship alacritty's.
 TERM = "xterm-256color"
 
 # ----------------------------------------------------------------- Font
@@ -108,17 +108,19 @@ action = "Copy"
 binding = { key = "U", mods = "Control|Shift" }
 
 # ----------------------------------------------------------------- Bell
-# Silent and invisible. tmux forwards bells from every pane, so a flash here
-# would fire on routine command completions rather than on anything worth
-# looking at.
+# Silent and invisible. Multiplexed panes and ssh hosts forward bells on
+# routine completions rather than on anything worth looking at.
 [bell]
 animation = "EaseOutExpo"
 duration = 0
 
 # ----------------------------------------------------------------- Shell
+# Launch or reattach the long-lived `main` zellij session on both Gentoo
+# (Nix profile) and macOS (Mise shims), falling back to a login shell if zellij
+# is not installed yet (e.g. a fresh macOS bootstrap before `dotfiles-tools-sync`).
 [terminal.shell]
-program = "zsh"
-# `new-session -A` attaches to `main` if it exists and creates it otherwise —
-# the same intent as `tmux attach || tmux`, minus the fallback that also fires
-# when tmux failed for some unrelated reason.
-args = ["-l", "-c", "tmux new-session -A -s main"]
+program = "/bin/sh"
+args = [
+  "-c",
+  "export PATH=\"${PATH:+$PATH:}$HOME/.nix-profile/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:/opt/local/bin:/usr/local/bin\"; command -v zellij >/dev/null 2>&1 && exec zellij attach -c main; exec \"${SHELL:-/bin/zsh}\" -l",
+]

@@ -31,8 +31,7 @@ class HomeConfigurationsTest(unittest.TestCase):
                       shell = c.programs.zsh.initContent;
                       activation = builtins.mapAttrs (_: action: action.data) c.home.activation;
                       packages = map (p: p.pname or p.name) c.home.packages;
-                      tmuxPlugins = builtins.length c.programs.tmux.plugins;
-                      tmuxConfig = c.xdg.configFile."tmux/tmux.conf".enable;
+                      tmuxConfigPresent = builtins.hasAttr "tmux/tmux.conf" c.xdg.configFile;
                       zellijTarget = c.xdg.configFile."zellij".target;
                       zellijSource = c.xdg.configFile."zellij".source;
                       sshEnable = c.programs.ssh.enable;
@@ -86,8 +85,8 @@ class HomeConfigurationsTest(unittest.TestCase):
                         "local-llm-sync",
                     ):
                         self.assertNotIn(command, script)
-                self.assertEqual(config["tmuxPlugins"], 0)
-                self.assertTrue(config["tmuxConfig"])
+                self.assertNotIn("tmux", config["packages"])
+                self.assertFalse(config["tmuxConfigPresent"])
                 self.assertIn("zellij", config["packages"])
                 self.assertEqual(config["zellijTarget"], ".config/zellij")
                 self.assertTrue(config["zellijSource"].endswith("/.config/zellij"))

@@ -371,6 +371,7 @@ class ProvisioningTest(AnsibleFixture):
             (fake_home / ".config/zellij/config.kdl").resolve(),
             (ROOT / "nix/.config/zellij/config.kdl").resolve(),
         )
+        self.assertFalse((fake_home / ".config/tmux").exists())
         self.assertTrue((fake_home / ".pi/agent/AGENTS.md").is_symlink())
         pi_settings = fake_home / ".pi/agent/settings.json"
         self.assertTrue(pi_settings.is_file())

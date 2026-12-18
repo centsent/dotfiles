@@ -1,6 +1,6 @@
-# Ghostty — starts zellij as its default terminal session (while alacritty
-# owns the long-lived tmux session). One-off commands passed via `ghostty -e`
-# still bypass `command` and run directly.
+# Ghostty — starts a fresh zellij session by default (while alacritty attaches
+# to the long-lived `main` zellij session). One-off commands passed via
+# `ghostty -e` still bypass `command` and run directly.
 #
 # Shares its look with alacritty/ and kitty/: Catppuccin Mocha, FiraCode Nerd
 # Font Mono at 16, 12px padding, 0.85 alpha. It also shares a keymap with

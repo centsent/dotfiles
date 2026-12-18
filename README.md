@@ -25,7 +25,7 @@ binaries. See [`nix/README.md`](nix/README.md) for Gentoo Home Manager details.
 - **Terminals**: Alacritty, Kitty, Ghostty.
 - **Window Managers**: Hyprland (Linux), AeroSpace (macOS).
 - **Editors**: Neovim (LazyVim), Doom Emacs, VS Code, IntelliJ IDEA.
-- **Tools**: Git, Tmux, Mise, Topgrade, Flatpak, Yazi.
+- **Tools**: Git, Zellij, Mise, Topgrade, Flatpak, Yazi.
 - **Input Methods**: Rime (Squirrel on macOS, Fcitx5 on Gentoo).
 - **Networking**: dae (Gentoo) and Tailscale SSH config, decrypted from
   SOPS-encrypted secrets.
@@ -56,7 +56,7 @@ Unknown hosts fail; use `INVENTORY_FILE=hosts_gentoo` to select an inventory.
   `common`) with no `sudo` prompt. Conflicting unmanaged regular files at symlink
   targets are backed up beside their originals with a UTC timestamp suffix
   (`.backup-YYYYMMDDTHHMMSSZ`) without overwriting existing backups, and mutable
-  directories (`~/Library/Rime/*.userdb`, `~/.config/tmux/plugins`) are preserved.
+  directories (`~/Library/Rime/*.userdb`) are preserved.
 - On **Gentoo**, `make bootstrap` runs `ansible/gentoo.yml` (including
   `nix_installer`), then `make home` switches Home Manager using the CLI pinned
   by `nix/flake.lock`.

@@ -26,10 +26,7 @@ in
       enable = true;
 
       theme = "robbyrussell";
-      plugins = [
-        "git"
-        "tmux"
-      ];
+      plugins = [ "git" ];
     };
 
     initContent = ''

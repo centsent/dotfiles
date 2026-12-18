@@ -18,7 +18,6 @@ portage_packages:
   - app-i18n/fcitx-qt
   - app-i18n/fcitx-rime
   - app-misc/mkcert
-  - app-misc/tmux
   - app-office/libreoffice
   - app-portage/cpuid2cpuflags
   - app-portage/gentoolkit

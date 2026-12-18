@@ -6,12 +6,6 @@
     rev = "24105b15714bfec37989ed5c5b6e60f572253019";
     hash = "sha256-YhTSu0P7mFlVx1zBvbT0jNstkamcZHhPYJHKMAHgyuM=";
   };
-  tmux = pkgs.fetchFromGitHub {
-    owner = "gpakosz";
-    repo = ".tmux";
-    rev = "58a3dcc0d718ec0fa1c0d5a2fddd640a1ad7a5b7";
-    hash = "sha256-YDzbZVFhrAMBhOI8HVDxR3rEPkrEwG57IUbnZicmfn4=";
-  };
   yazi-office = pkgs.fetchFromGitHub {
     owner = "macydnah";
     repo = "office.yazi";

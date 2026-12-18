@@ -48,7 +48,7 @@ nix/
 │   ├── core/          # Packages, shell, git, fonts, environment, zsh aliases.
 │   ├── dev/           # Language toolchains and mise.
 │   ├── apps/          # Application configuration.
-│   │   ├── default.nix      # Cross-platform apps (terminals, tmux, yazi…).
+│   │   ├── default.nix      # Cross-platform apps (terminals, zellij, yazi…).
 │   │   └── linux-apps.nix   # Hyprland, waybar, swaync, wlogout, flameshot.
 │   └── rime/          # Fcitx5 Rime input method configuration.
 │
@@ -56,7 +56,7 @@ nix/
     ├── hypr/          # Hyprland, configured in Lua.
     ├── nvim/          # LazyVim setup.
     ├── waybar/, swaync/, wlogout/, rime/, doom/, mise/
-    └── alacritty/, kitty/, ghostty/, aerospace/
+    └── alacritty/, kitty/, ghostty/, zellij/, aerospace/
 ```
 
 Modules that need to reference `.config/` receive the flake root as a `flake`
@@ -74,8 +74,6 @@ for non-XDG destinations such as Rime and `.ideavimrc`.
 | Doom checkout and writable configuration link | Ansible | `make doom-emacs` |
 | Mise executable and shell integration (Gentoo) | Home Manager | Update `flake.lock`, then `make home` |
 | Global language toolchain versions (shared) | `.config/mise/config.toml` | Edit exact versions, then `dotfiles-tools-sync` |
-| Tmux theme and local configuration | Home Manager | Update `sources.nix`, then `make home` |
-| Tmux plugins | TPM | Use the explicit install/update bindings in `.config/.tmux.conf.local` |
 
 Home activation does not run Mise installation or Doom synchronization. Use
 `dotfiles-tools-sync` after applying toolchain changes, `dotfiles-doom-sync --install`
@@ -83,9 +81,8 @@ on first use, and `dotfiles-doom-sync` for later Doom changes. Shell integration
 uses the Nix-installed Mise on Gentoo, so an old `~/.local/bin/mise` does not
 override it.
 
-TPM is the sole Tmux plugin manager. Automatic plugin updates on launch and reload
-are disabled. Editor and TPM plugin state remains outside the Nix package lock.
-The editor links depend on this checkout remaining in place.
+Editor plugin state remains outside the Nix package lock. The editor links
+depend on this checkout remaining in place.
 
 To update an external source in `sources.nix`, choose a commit revision, calculate
 its unpacked SHA-256, update both fields, then run `nix flake check`. Avoid branch
