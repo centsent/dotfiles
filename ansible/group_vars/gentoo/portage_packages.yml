@@ -27,6 +27,7 @@ portage_packages:
   - dev-vcs/git
   - dev-util/android-studio
   - dev-util/android-sdk-cmdline-tools
+  - gnome-base/nautilus
   - gui-apps/tuigreet
   - gui-libs/greetd
   - gui-terms/alacritty
