@@ -98,13 +98,19 @@ class HyprlandLuaConfigTest(unittest.TestCase):
         if not lua_bin:
             self.skipTest("lua CLI not installed")
 
-        def run_lua_snippet(hypr_root: Path, home_dir: Path, entry_code: str) -> None:
+        def run_lua_snippet(
+            hypr_root: Path,
+            home_dir: Path,
+            entry_code: str,
+            expected_file_manager: str,
+        ) -> None:
             script = (
                 f'package.path = "{hypr_root}/?.lua;{hypr_root}/?/init.lua;" .. package.path\n'
                 + LUA_HARNESS_PRELUDE
                 + entry_code
                 + "\n"
                 + LUA_HARNESS_ASSERTIONS
+                + f'\nassert_bind("SUPER + E", "{expected_file_manager}")\n'
             )
             env = {**os.environ, "HOME": str(home_dir)}
             res = subprocess.run(
@@ -122,6 +128,7 @@ class HyprlandLuaConfigTest(unittest.TestCase):
                     HYPR_DIR,
                     Path(empty_home),
                     f'assert(loadfile("{HYPR_DIR / "hyprland.lua"}"))()',
+                    "nautilus --new-window",
                 )
 
         with self.subTest(case="mid_switch_legacy_variables"):
@@ -133,6 +140,7 @@ class HyprlandLuaConfigTest(unittest.TestCase):
                     hypr_root,
                     home_path,
                     f'assert(loadfile("{hypr_root / "hyprland.lua"}"))()',
+                    "EDITOR=nvim kitty yazi",
                 )
 
         with self.subTest(case="standalone_binds_missing_variables"):
@@ -148,7 +156,19 @@ class HyprlandLuaConfigTest(unittest.TestCase):
                     hypr_root,
                     Path(empty_home),
                     'require("config.binds")',
+                    "nautilus --new-window",
                 )
+
+    def test_file_manager_uses_nautilus_in_hyprland_and_waybar(self):
+        rules_lua = (HYPR_DIR / "config" / "rules.lua").read_text(encoding="utf-8")
+        self.assertIn(r"org\\.gnome\\.Nautilus", rules_lua)
+        self.assertNotIn("kitty-yazi", rules_lua)
+
+        waybar_cfg = (REPO_ROOT / "nix" / ".config" / "waybar" / "config.jsonc").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('"on-click": "nautilus --new-window"', waybar_cfg)
+        self.assertNotIn("kitty-yazi", waybar_cfg)
 
     def test_hyprland_verify_config_clean_home_and_legacy_variables(self):
         hyprland_bin = shutil.which("Hyprland")

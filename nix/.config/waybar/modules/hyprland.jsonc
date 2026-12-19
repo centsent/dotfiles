@@ -13,6 +13,7 @@
       "firefox-esr": "Firefox",
       "google-chrome": "Chrome",
       "com.mitchellh.ghostty": "Ghostty",
+      "org.gnome.Nautilus": "Nautilus",
       "jetbrains-studio": "Android Studio",
       "(.*)obsidian(.*)": "Obsidian",
       "(.*)telegram(.*)": "Telegram",

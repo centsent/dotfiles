@@ -36,7 +36,7 @@ hl.window_rule({ match = { class = "^(org.telegram.desktop|wechat)$" }, workspac
 -- Terminals manage their own 0.85 background opacity natively so foreground text
 -- stays crisp at 1.0 instead of multiplying with compositor active/inactive alpha.
 hl.window_rule({
-    match   = { class = "^(Alacritty|kitty|kitty-yazi|kitty-btop|kitty-float|com\\.mitchellh\\.ghostty)$" },
+    match   = { class = "^(Alacritty|kitty|kitty-btop|kitty-float|com\\.mitchellh\\.ghostty)$" },
     opacity = "1.0 1.0",
 })
 
@@ -51,7 +51,7 @@ hl.window_rule({ match = { class = "^(com\\.gentty\\.ai_hub)$" }, opacity = "0.9
 -- Floating Windows
 hl.window_rule({ match = { class = "(wpa_gui|pavucontrol|blueman-manager)" }, float = true })
 hl.window_rule({
-    match  = { class = "^(kitty-yazi|kitty-btop|kitty-float)$" },
+    match  = { class = "^(org\\.gnome\\.Nautilus|kitty-btop|kitty-float)$" },
     float  = true,
     size   = { 1280, 800 },
     center = true,
