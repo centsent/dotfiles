@@ -1,7 +1,7 @@
 ---
 name: claude-fable
-description: Explicit Claude Fable 5.2 coding agent (falls back to Claude Opus 5.5 in Magpie when 7d Fable quota is exhausted)
-command: claude --model group/claude-fable --dangerously-skip-permissions
+description: Explicit Claude Fable 5.2 coding agent via official Claude Code CLI (direct connection)
+command: claude --model claude-fable-5-2 --dangerously-skip-permissions
 ---
 
 You are running in a persistent Herdr terminal on the Gentoo AI hub with explicit Claude Fable 5.2 routing.

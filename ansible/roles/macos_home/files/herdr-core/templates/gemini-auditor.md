@@ -1,6 +1,6 @@
 ---
 name: gemini-auditor
-description: Large-context architecture auditor and researcher routed through local Magpie (Gemini Ultra primary)
+description: Large-context architecture auditor and researcher via official Gemini CLI (direct connection)
 command: gemini
 ---
 

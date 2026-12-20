@@ -1,6 +1,6 @@
 ---
 name: claude-coder
-description: Main coding agent routed through local Magpie (Claude Opus 5.5 primary; no silent Fable/Codex failover)
+description: Main coding agent via official Claude Code CLI (direct connection)
 command: claude
 ---
 

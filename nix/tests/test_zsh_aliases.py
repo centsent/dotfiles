@@ -245,17 +245,6 @@ class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
         )
         mock_pi.chmod(0o755)
 
-        mock_magpie = self.mock_bin / "magpie"
-        mock_magpie.write_text(
-            f"#!{sys.executable}\n"
-            "import os\n"
-            "if os.environ.get('MOCK_MAGPIE_REMOTE') == '1':\n"
-            "    print('  hub/group/claude-fable  claude-fable')\n"
-            "else:\n"
-            "    print('  group/claude-fable  claude-fable')\n"
-        )
-        mock_magpie.chmod(0o755)
-
         self.env = {
             **os.environ,
             "PATH": str(self.mock_bin) + os.pathsep + os.environ["PATH"],
@@ -341,20 +330,20 @@ class HerdrInteractiveAgentAliasesTest(unittest.TestCase):
                 run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
                 self.assertEqual(
                     run_call["args"][-4:],
-                    ["claude", "--model", "group/claude-fable", "--dangerously-skip-permissions"],
+                    ["claude", "--model", "claude-fable-5-2", "--dangerously-skip-permissions"],
                 )
                 self.assertEqual(calls[-1], {"tool": "hc", "args": ["attach", "t42"]})
 
-        # Remote Magpie exposing hub/group/claude-fable auto-selects hub/group/claude-fable.
+        # CLAUDE_FABLE_MODEL overrides the direct official model name.
         if self.calls.exists():
             self.calls.unlink()
-        rc = self.run_in_pty("claude-fabel", extra_env={"MOCK_MAGPIE_REMOTE": "1"})
+        rc = self.run_in_pty("claude-fabel", extra_env={"CLAUDE_FABLE_MODEL": "claude-fable-custom"})
         self.assertEqual(rc, 0)
         calls = self.read_calls()
         run_call = next(c for c in calls if c["tool"] == "hc" and c["args"][0] == "run")
         self.assertEqual(
             run_call["args"][-4:],
-            ["claude", "--model", "hub/group/claude-fable", "--dangerously-skip-permissions"],
+            ["claude", "--model", "claude-fable-custom", "--dangerously-skip-permissions"],
         )
 
     def test_interactive_pty_pi_runs_through_herdr_and_bypasses_non_interactive(self):

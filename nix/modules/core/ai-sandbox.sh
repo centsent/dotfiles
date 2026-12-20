@@ -8,7 +8,7 @@ Usage: ai-sandbox.sh <MAIN_REPO> <WORKTREE_DIR> <COMMAND> [ARGS...]
 Run an AI coding agent inside an isolated sandbox (Bubblewrap on Linux,
 Seatbelt sandbox-exec on macOS) bound strictly to an independent Git worktree
 and the main repository's .git metadata directory. Host credentials (~/.ssh,
-~/.aws, ~/.gnupg, ~/.config/sops, ~/.config/magpie) and the main repository
+~/.aws, ~/.gnupg, ~/.config/sops, ~/.config/ai-assistant) and the main repository
 working tree are never exposed to writes or credential reads.
 EOF
   exit 2
@@ -84,74 +84,32 @@ mkdir -p -m 0700 \
 SANDBOX_HOME="$(resolve_path "$SANDBOX_HOME")"
 REAL_HOME="$(resolve_path "$HOME")"
 
-GATEWAY_URL="${AI_SANDBOX_GATEWAY_URL:-http://127.0.0.1:3425}"
-GATEWAY_KEY_FILE="${AI_SANDBOX_GATEWAY_KEY_FILE:-$HOME/.config/ai-workflow/sandbox-gateway.key}"
-SANDBOX_GATEWAY_KEY="${MAGPIE_GATEWAY_KEY:-}"
-if [ -z "$SANDBOX_GATEWAY_KEY" ] && [ -r "$GATEWAY_KEY_FILE" ]; then
-  SANDBOX_GATEWAY_KEY="$(tr -d '\r\n' < "$GATEWAY_KEY_FILE")"
-fi
+# Materialize credential-free Claude Code settings with CodeGraph MCP allow rules.
+jq -n '{
+  skipDangerousModePermissionPrompt: true,
+  permissions: {
+    allow: [
+      "mcp__codegraph__codegraph_explore",
+      "mcp__codegraph__codegraph_search",
+      "mcp__codegraph__codegraph_node",
+      "mcp__codegraph__codegraph_callers",
+      "mcp__codegraph__codegraph_callees",
+      "mcp__codegraph__codegraph_impact",
+      "mcp__codegraph__codegraph_files",
+      "mcp__codegraph__codegraph_status"
+    ]
+  }
+}' > "$SANDBOX_HOME/.claude/settings.json"
+chmod 600 "$SANDBOX_HOME/.claude/settings.json"
 
-DEFAULT_MODEL_PREFIX="group"
-if [ -n "$SANDBOX_GATEWAY_KEY" ] && [ "${AI_SANDBOX_SKIP_MAGPIE_CONFIG:-0}" != "1" ] && command -v magpie >/dev/null 2>&1; then
-  if magpie models 2>/dev/null | grep 'hub/group/coding-main' >/dev/null; then
-    DEFAULT_MODEL_PREFIX="hub/group"
-  fi
-  CLAUDE_MODEL="${AI_SANDBOX_CLAUDE_MODEL:-${DEFAULT_MODEL_PREFIX}/coding-main}"
-  if CLAUDE_JSON="$(magpie agent config claude --gateway "$GATEWAY_URL" --key-env MAGPIE_GATEWAY_KEY --model "$CLAUDE_MODEL" --json 2>/dev/null)"; then
-    while IFS= read -r item; do
-      rel_path="$(printf '%s' "$item" | jq -r '.path')"
-      content="$(printf '%s' "$item" | jq -r '.content')"
-      target="$SANDBOX_HOME/$rel_path"
-      mkdir -p "$(dirname "$target")"
-      if [ "$rel_path" = ".claude/settings.json" ]; then
-        printf '%s' "$content" | jq '
-          .skipDangerousModePermissionPrompt = true
-          | .permissions = ((.permissions // {}) + {
-              allow: (((.permissions.allow // []) + [
-                "mcp__codegraph__codegraph_explore",
-                "mcp__codegraph__codegraph_search",
-                "mcp__codegraph__codegraph_node",
-                "mcp__codegraph__codegraph_callers",
-                "mcp__codegraph__codegraph_callees",
-                "mcp__codegraph__codegraph_impact",
-                "mcp__codegraph__codegraph_files",
-                "mcp__codegraph__codegraph_status"
-              ]) | unique)
-            })
-        ' > "$target"
-      else
-        printf '%s' "$content" > "$target"
-      fi
-      chmod 600 "$target"
-    done < <(printf '%s' "$CLAUDE_JSON" | jq -c '.files[]')
-  fi
-
-  CODEX_MODEL="${AI_SANDBOX_CODEX_MODEL:-${DEFAULT_MODEL_PREFIX}/second-opinion}"
-  if CODEX_JSON="$(magpie agent config codex --gateway "$GATEWAY_URL" --key-env MAGPIE_GATEWAY_KEY --model "$CODEX_MODEL" --json 2>/dev/null)"; then
-    while IFS= read -r item; do
-      rel_path="$(printf '%s' "$item" | jq -r '.path')"
-      content="$(printf '%s' "$item" | jq -r '.content')"
-      target="$SANDBOX_HOME/$rel_path"
-      mkdir -p "$(dirname "$target")"
-      printf '%s' "$content" > "$target"
-      chmod 600 "$target"
-    done < <(printf '%s' "$CODEX_JSON" | jq -c '.files[]')
-  fi
-fi
-
-# Materialize credential-free Gemini CLI settings (uses GEMINI_API_KEY + GOOGLE_GEMINI_BASE_URL).
-GEMINI_MODEL="${AI_SANDBOX_GEMINI_MODEL:-${DEFAULT_MODEL_PREFIX}/deep-context}"
+# Materialize credential-free Gemini CLI settings for direct official CLI/API usage.
+GEMINI_MODEL="${AI_SANDBOX_GEMINI_MODEL:-gemini-2.5-pro}"
 jq -n --arg model "$GEMINI_MODEL" '{
   mcpServers: {
     codegraph: {
       type: "stdio",
       command: "codegraph",
       args: ["serve", "--mcp"]
-    }
-  },
-  security: {
-    auth: {
-      selectedType: "gemini-api-key"
     }
   },
   model: {
@@ -202,8 +160,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
   (subpath "${ESC_HOME}/.aws")
   (subpath "${ESC_HOME}/.gnupg")
   (subpath "${ESC_HOME}/.config/sops")
-  (subpath "${ESC_HOME}/.config/magpie")
-  (subpath "${ESC_HOME}/.config/ai-workflow")
+  (subpath "${ESC_HOME}/.config/ai-assistant")
   (literal "${ESC_REPO}/.env")
   (literal "${ESC_REPO}/.env.local")
   (literal "${ESC_REPO}/.env.production"))
@@ -232,16 +189,6 @@ EOF
       env_args+=("${safe_term_var}=${!safe_term_var}")
     fi
   done
-  if [ -n "$SANDBOX_GATEWAY_KEY" ]; then
-    env_args+=(
-      "MAGPIE_GATEWAY_KEY=$SANDBOX_GATEWAY_KEY"
-      "ANTHROPIC_BASE_URL=$GATEWAY_URL"
-      "GOOGLE_GEMINI_BASE_URL=$GATEWAY_URL"
-      "GEMINI_API_KEY=$SANDBOX_GATEWAY_KEY"
-      "OPENAI_BASE_URL=$GATEWAY_URL/v1"
-      "OPENAI_API_KEY=$SANDBOX_GATEWAY_KEY"
-    )
-  fi
   cd "$WORKTREE_DIR"
   exec /usr/bin/env -i "${env_args[@]}" "$SANDBOX_EXEC_BIN" -f "$SB_PROFILE" "$@"
 fi
@@ -337,16 +284,5 @@ for safe_term_var in COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION HC_TERMINAL_ID;
     bwrap_args+=(--setenv "$safe_term_var" "${!safe_term_var}")
   fi
 done
-
-if [ -n "$SANDBOX_GATEWAY_KEY" ]; then
-  bwrap_args+=(
-    --setenv MAGPIE_GATEWAY_KEY "$SANDBOX_GATEWAY_KEY"
-    --setenv ANTHROPIC_BASE_URL "$GATEWAY_URL"
-    --setenv GOOGLE_GEMINI_BASE_URL "$GATEWAY_URL"
-    --setenv GEMINI_API_KEY "$SANDBOX_GATEWAY_KEY"
-    --setenv OPENAI_BASE_URL "$GATEWAY_URL/v1"
-    --setenv OPENAI_API_KEY "$SANDBOX_GATEWAY_KEY"
-  )
-fi
 
 exec "$BWRAP_BIN" "${bwrap_args[@]}" -- "$@"

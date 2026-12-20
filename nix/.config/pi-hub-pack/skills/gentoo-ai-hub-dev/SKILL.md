@@ -25,4 +25,4 @@ Apply these invariants whenever editing `~/workspace/ai-hub` or running Python/C
 - **Zero raw CJK in `ai_assistant.py`**: Never write literal CJK or full-width characters inside `src/ai_hub/ai_assistant.py`; use `\uXXXX` escape sequences (enforced by `test_ai_assistant_contains_no_chinese_characters`).
 - **Instruction file parity**: Keep `GEMINI.md` and `CLAUDE.md` under 10,000 characters and identical from line 2 onward (enforced by `ai_evals.py`).
 - **Herdr OSC 7501**: Route status reporting through `osc7501.py` (base64 UTF-8 `msg`, decoded <= 2048 bytes).
-- **Security red lines**: Never commit or echo `.env`, `~/.config/ai-assistant/env`, OAuth tokens, or API keys; never proxy Antigravity OAuth through Magpie; never run `git push` unless explicitly asked.
+- **Security red lines**: Never commit or echo `.env`, `~/.config/ai-assistant/env`, OAuth tokens, or API keys; never proxy CLI OAuth (run all agents directly via official CLIs/APIs); never run `git push` unless explicitly asked.

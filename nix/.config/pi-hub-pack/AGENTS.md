@@ -27,4 +27,4 @@ If there is no `.codegraph/` directory, skip CodeGraph entirely.
 - **Never run `git push`** unless explicitly instructed by the user.
 - **Never use `--no-verify`** to bypass commit or pre-push hooks.
 - **Never read, echo, log, or commit secrets**: `.env`, `~/.config/ai-assistant/env`, `~/.pi/agent/auth.json`, `~/.pi/agent/mcp-auth.json`, OAuth tokens, or API keys.
-- **Never proxy Antigravity / Google AI Ultra OAuth** through Magpie; keep official direct connections intact.
+- **Never proxy CLI OAuth**: All coding agents (`agy`, `claude`, `codex`, `gemini`, `pi`) run directly via their official CLIs or official vendor APIs.

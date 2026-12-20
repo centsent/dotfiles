@@ -80,8 +80,9 @@ class AiSandboxTest(unittest.TestCase):
             **os.environ,
             "HOME": str(self.fake_home),
             "AI_SANDBOX_HOME_ROOT": str(self.sandbox_home_root),
-            "AI_SANDBOX_SKIP_MAGPIE_CONFIG": "1",
             "SECRET_LEAK_TEST": "SHOULD_NOT_PASS_THROUGH",
+            "MAGPIE_GATEWAY_KEY": "LEGACY_KEY_SHOULD_NOT_PASS",
+            "MAGPIE_GATEWAY_URL": "http://127.0.0.1:3425",
             "SSH_AUTH_SOCK": "/tmp/fake-ssh-agent.sock",
             "HC_TERMINAL_ID": "t99",
             "TERM_PROGRAM": "herdr",
@@ -133,9 +134,17 @@ class AiSandboxTest(unittest.TestCase):
             f'test ! -e "$HOME/.aws"\n'
             f'test ! -e "{self.main_repo}/.env"\n'
             'test -z "${SECRET_LEAK_TEST:-}"\n'
+            'test -z "${MAGPIE_GATEWAY_KEY:-}"\n'
+            'test -z "${MAGPIE_GATEWAY_URL:-}"\n'
+            'test -z "${ANTHROPIC_BASE_URL:-}"\n'
+            'test -z "${GOOGLE_GEMINI_BASE_URL:-}"\n'
+            'test -z "${OPENAI_BASE_URL:-}"\n'
             'test -z "${SSH_AUTH_SOCK:-}"\n'
             'test "${HC_TERMINAL_ID:-}" = "t99"\n'
             'test "${TERM_PROGRAM:-}" = "herdr"\n'
+            'test -f "$HOME/.claude/settings.json"\n'
+            'grep -q "mcp__codegraph__codegraph_explore" "$HOME/.claude/settings.json"\n'
+            'grep -q "gemini-2.5-pro" "$HOME/.gemini/settings.json"\n'
             'git status --short\n'
             'echo "sandbox change" > sandbox_note.txt\n'
             'git add sandbox_note.txt\n'
@@ -406,6 +415,25 @@ class AiHubDelegationAndDocsTest(unittest.TestCase):
         self.assertIn("#custom-ai-hub.working", waybar_custom_css)
         self.assertIn("#custom-ai-hub.paced", waybar_custom_css)
         self.assertIn("#custom-ai-hub.offline", waybar_custom_css)
+
+    def test_no_magpie_references_in_workflow_configs_or_docs(self):
+        targets = [
+            SANDBOX_SCRIPT,
+            AI_WORKFLOW_NIX,
+            CORE_DIR / "zsh-aliases.nix",
+            REPO_ROOT / "ansible" / "roles" / "macos_home" / "templates" / "zshrc.j2",
+            REPO_ROOT / "nix" / ".config" / "pi-hub-pack" / "AGENTS.md",
+            REPO_ROOT / "nix" / ".config" / "pi-hub-pack" / "skills" / "gentoo-ai-hub-dev" / "SKILL.md",
+            REPO_ROOT / "CLAUDE.md",
+            REPO_ROOT / "GEMINI.md",
+            *sorted((REPO_ROOT / "ansible" / "roles" / "macos_home" / "files" / "herdr-core" / "templates").glob("*.md")),
+        ]
+        for path in targets:
+            text = path.read_text(encoding="utf-8")
+            lower = text.lower()
+            self.assertNotIn("magpie", lower, f"stale magpie reference in {path}")
+            self.assertNotIn("127.0.0.1:3425", lower, f"stale magpie port in {path}")
+            self.assertNotIn("group/claude-fable", lower, f"stale magpie routing group in {path}")
 
 
 if __name__ == "__main__":

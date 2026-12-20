@@ -123,7 +123,6 @@ let
 
       # Default Q&A backend: claude | claude-fable | agy | gemini | codex | qwen4 | http (switchable in Telegram via /claude, /fable, /agy, /gemini, /codex, /qwen4, /agent)
       ASSISTANT_BACKEND=claude
-      MAGPIE_GATEWAY_URL=http://127.0.0.1:3425
       CONVERSATION_HISTORY_TURNS=6
 
       # Optional web search API keys for local /qwen4 (falls back to zero-key DuckDuckGo when empty)
@@ -322,7 +321,7 @@ in
     "herdr-core/templates/claude-coder.md".text = ''
       ---
       name: claude-coder
-      description: Main coding agent routed through local Magpie (Claude Opus 5.5 primary; no silent Fable/Codex failover)
+      description: Main coding agent via official Claude Code CLI (direct connection)
       command: claude
       ---
 
@@ -335,8 +334,8 @@ in
     "herdr-core/templates/claude-fable.md".text = ''
       ---
       name: claude-fable
-      description: Explicit Claude Fable 5.2 coding agent (falls back to Claude Opus 5.5 in Magpie when 7d Fable quota is exhausted)
-      command: claude --model group/claude-fable --dangerously-skip-permissions
+      description: Explicit Claude Fable 5.2 coding agent via official Claude Code CLI (direct connection)
+      command: claude --model claude-fable-5-2 --dangerously-skip-permissions
       ---
 
       You are running in a persistent Herdr terminal on the Gentoo AI hub with explicit Claude Fable 5.2 routing.
@@ -361,7 +360,7 @@ in
     "herdr-core/templates/gemini-auditor.md".text = ''
       ---
       name: gemini-auditor
-      description: Large-context architecture auditor and researcher routed through local Magpie (Gemini Ultra primary)
+      description: Large-context architecture auditor and researcher via official Gemini CLI (direct connection)
       command: gemini
       ---
 
@@ -374,7 +373,7 @@ in
     "herdr-core/templates/codex-advisor.md".text = ''
       ---
       name: codex-advisor
-      description: Second-opinion algorithm and debugging advisor routed through local Magpie (ChatGPT Plus primary)
+      description: Second-opinion algorithm and debugging advisor via official Codex CLI (direct connection)
       command: codex --no-daemon
       ---
 
@@ -397,7 +396,6 @@ in
     '';
   };
 
-  # Note: magpie.service is managed directly by `magpie daemon install` so self-updates work.
   systemd.user.services = lib.mkIf pkgs.stdenv.isLinux {
     herdr-core = {
       Unit = {
@@ -426,7 +424,6 @@ in
         Description = "Telegram daily assistant with RTX 3070 faster-whisper";
         After = [
           "network-online.target"
-          "magpie.service"
           "herdr-core.service"
         ];
         Wants = [ "herdr-core.service" ];
