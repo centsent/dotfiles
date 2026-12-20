@@ -6,7 +6,8 @@ x11-drivers/nvidia-drivers wayland
 app-admin/eclean-kernel zstd
 
 media-libs/gst-plugins-bad -X wayland vaapi
-media-libs/gst-plugins-base -X wayland
+# X required by net-libs/webkit-gtk[X,gstreamer]
+media-libs/gst-plugins-base X wayland
 media-video/pipewire sound-server
 
 app-crypt/pinentry -qt5 -qt6 curses
@@ -17,3 +18,9 @@ gui-libs/gtk4-layer-shell vala introspection
 media-libs/freetype brotli
 
 x11-drivers/nvidia-drivers dist-kernel persistenced
+
+# required by net-fs/samba
+net-libs/ngtcp2 gnutls
+
+# required by media-gfx/blender
+sci-libs/fftw threads

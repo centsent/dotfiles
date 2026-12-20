@@ -801,6 +801,17 @@ class ProvisioningTest(AnsibleFixture):
         self.assertIn("bmi1 bmi2", pkg_use_sys)
         self.assertIn(">=sys-kernel/installkernel-28 grub dracut", pkg_use_sys)
         self.assertIn("media-video/pipewire sound-server", pkg_use_sys)
+        self.assertIn("media-libs/gst-plugins-base X wayland", pkg_use_sys)
+        self.assertIn("net-libs/ngtcp2 gnutls", pkg_use_sys)
+        self.assertIn("sci-libs/fftw threads", pkg_use_sys)
+
+        pkg_use_cli = (etc_portage / "package.use/cli").read_text()
+        self.assertRegex(pkg_use_cli, r"media-video/ffmpeg .*\blame\b.*\bxvid\b")
+        self.assertIn("net-firewall/nftables json", pkg_use_cli)
+
+        pkg_use_gui = (etc_portage / "package.use/gui").read_text()
+        self.assertNotIn("eglfs", pkg_use_gui)
+        self.assertIn("media-libs/libshumate vala", pkg_use_gui)
 
         self.assertIn(
             "x86-64-v3",
