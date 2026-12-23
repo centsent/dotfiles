@@ -29,6 +29,17 @@ def _find_ghostty_bin() -> str | None:
     )
 
 
+def _find_kitty_bin() -> str | None:
+    return shutil.which("kitty") or next(
+        (
+            path
+            for path in ("/Applications/kitty.app/Contents/MacOS/kitty",)
+            if os.access(path, os.X_OK)
+        ),
+        None,
+    )
+
+
 def _find_zellij_bin() -> str | None:
     return shutil.which("zellij") or shutil.which(
         "zellij",
@@ -55,16 +66,21 @@ def _parse_ghostty_command(config_text: str) -> str:
     raise AssertionError("No `command = ...` entry found in ghostty/config")
 
 
-def _parse_kitty_shell_argv(config_text: str) -> list[str]:
+def _parse_kitty_option(config_text: str, key: str) -> str:
+    prefix = f"{key} "
     for raw_line in config_text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith("shell "):
-            raw_cmd = line[len("shell ") :].strip()
-            # Kitty's expandvars turns `$$` into a literal `$` after shlex splitting.
-            return [part.replace("$$", "$") for part in shlex.split(raw_cmd)]
-    raise AssertionError("No `shell ...` entry found in kitty/kitty.conf")
+        if line.startswith(prefix):
+            return line[len(prefix) :].strip()
+    raise AssertionError(f"No `{key} ...` entry found in kitty/kitty.conf")
+
+
+def _parse_kitty_shell_argv(config_text: str) -> list[str]:
+    raw_cmd = _parse_kitty_option(config_text, "shell")
+    # Kitty's expandvars turns `$$` into a literal `$` after shlex splitting.
+    return [part.replace("$$", "$") for part in shlex.split(raw_cmd)]
 
 
 class TerminalZellijConfigTest(unittest.TestCase):
@@ -193,41 +209,77 @@ class TerminalZellijConfigTest(unittest.TestCase):
         config_text = (KITTY_DIR / "kitty.conf").read_text()
         self.assertIn("exe_search_path +~/.nix-profile/bin", config_text)
         self.assertIn("exe_search_path +~/.local/share/mise/shims", config_text)
+        # Linux abstract sockets (`unix:@...`) fail to bind on macOS at startup.
+        listen_on = _parse_kitty_option(config_text, "listen_on")
+        self.assertTrue(listen_on.startswith("unix:"), listen_on)
+        self.assertFalse(listen_on.startswith("unix:@"), listen_on)
         argv = _parse_kitty_shell_argv(config_text)
         self.assertEqual(argv[:2], ["/bin/sh", "-c"])
         self._assert_launcher_behavior(argv)
 
-        kitty_bin = shutil.which("kitty")
+        kitty_bin = _find_kitty_bin()
         if kitty_bin:
             with tempfile.TemporaryDirectory(prefix="kitty-validate-") as td:
                 kitty_dir = Path(td) / "kitty"
                 shutil.copytree(KITTY_DIR, kitty_dir)
-                resolved_json = subprocess.check_output(
+                kitty_env = {
+                    "HOME": os.environ["HOME"],
+                    "PATH": "/usr/bin:/bin",
+                    "KITTY_CONFIG_DIRECTORY": str(kitty_dir),
+                }
+                if "TMPDIR" in os.environ:
+                    kitty_env["TMPDIR"] = os.environ["TMPDIR"]
+                script = "\n".join(
                     [
-                        kitty_bin,
-                        "+runpy",
-                        (
-                            "import json; "
-                            "from kitty.config import load_config; "
-                            "from kitty.utils import resolved_shell; "
-                            f"opts = load_config({str(kitty_dir / 'kitty.conf')!r}); "
-                            "print(json.dumps({"
-                            "'shell': resolved_shell(opts), "
-                            "'exe_search_path': list(opts.exe_search_path)"
-                            "}))"
-                        ),
-                    ],
-                    env={
-                        "HOME": os.environ["HOME"],
-                        "PATH": "/usr/bin:/bin",
-                        "KITTY_CONFIG_DIRECTORY": str(kitty_dir),
-                    },
+                        "import inspect, json, os",
+                        "from kitty.boss import listen_on as bind_listen_on",
+                        "from kitty.config import load_config",
+                        "from kitty.main import expand_listen_on",
+                        "from kitty.utils import resolved_shell",
+                        "bad_lines = []",
+                        f"opts = load_config({str(kitty_dir / 'kitty.conf')!r}, accumulate_bad_lines=bad_lines)",
+                        "sig = inspect.signature(expand_listen_on)",
+                        "expanded = (",
+                        "    expand_listen_on(opts.listen_on, True, os.environ)",
+                        "    if len(sig.parameters) >= 3",
+                        "    else expand_listen_on(opts.listen_on, True)",
+                        ")",
+                        "class _AtExit:",
+                        "    def __init__(self):",
+                        "        self.paths = []",
+                        "    def unlink(self, path):",
+                        "        self.paths.append(path)",
+                        "atexit_mock = _AtExit()",
+                        "fd, listening = bind_listen_on(expanded, atexit_mock)",
+                        "try:",
+                        "    print(json.dumps({",
+                        "        'shell': resolved_shell(opts),",
+                        "        'exe_search_path': list(opts.exe_search_path),",
+                        "        'bad_lines': [str(b) for b in bad_lines],",
+                        "        'listen_on': opts.listen_on,",
+                        "        'listening': listening,",
+                        "        'unlinked': atexit_mock.paths,",
+                        "    }))",
+                        "finally:",
+                        "    for p in atexit_mock.paths:",
+                        "        if os.path.exists(p):",
+                        "            os.unlink(p)",
+                    ]
+                )
+                resolved_json = subprocess.check_output(
+                    [kitty_bin, "+runpy", script],
+                    env=kitty_env,
                     text=True,
                 )
                 parsed = json.loads(resolved_json)
+                self.assertEqual(parsed["bad_lines"], [])
                 self.assertEqual(parsed["shell"], argv)
                 self.assertIn("+~/.nix-profile/bin", parsed["exe_search_path"])
                 self.assertIn("+~/.local/share/mise/shims", parsed["exe_search_path"])
+                self.assertEqual(parsed["listen_on"], listen_on)
+                self.assertTrue(parsed["listening"].startswith("unix:/"))
+                self.assertEqual(len(parsed["unlinked"]), 1)
+                self.assertFalse(Path(parsed["unlinked"][0]).exists())
 
     def test_zellij_uses_tmux_keymap_and_validates(self):
         config_text = ZELLIJ_CONFIG.read_text()
