@@ -2,7 +2,8 @@
 """Idempotently merge managed baseline Pi settings into a writable settings.json.
 
 Preserves runtime keys written by Pi (lastChangelogVersion, radiusIntroShown,
-user defaultProvider/defaultModel/defaultThinkingLevel, user-installed packages).
+user defaultProvider/defaultModel/defaultThinkingLevel, user-installed packages,
+user-edited compaction overrides, and custom enabledModels).
 Prints "CHANGED" when the file is created or modified, and "UNCHANGED" otherwise.
 """
 
@@ -19,13 +20,56 @@ SETTINGS_SCHEMA = "https://pi.dev/schemas/settings.schema.json"
 DEFAULT_PACK_SOURCE = "~/.config/pi-hub-pack"
 DEFAULT_TOOLS = ["+grep", "+find", "+ls", "+codemode"]
 DEFAULT_MODEL_THINKING_LEVELS: dict[str, str] = {
+    "google-ai-ultra/gemini-helium": "xhigh",
     "google-ai-ultra/gemini-4-neon": "xhigh",
     "google-ai-ultra/gemini-4-carbon": "high",
     "google-ai-ultra/gemini-3.5-flash-lite": "low",
+    "anthropic/claude-opus-5-6": "xhigh",
+    "anthropic/claude-sonnet-5-6": "high",
+    "openai-codex/gpt-6.3-astra": "high",
     "deepseek/deepseek-v4-pro": "high",
     "deepseek/deepseek-flash": "low",
     "local-qwen4/qwen4-35b-a3b": "medium",
 }
+DEFAULT_COMPACTION_MODEL_OVERRIDES: dict[str, dict[str, int]] = {
+    "local-qwen4/qwen4-35b-a3b": {
+        "reserveTokens": 4096,
+        "keepRecentTokens": 6144,
+    },
+    "google-ai-ultra/gemini-helium": {
+        "reserveTokens": 24576,
+        "keepRecentTokens": 32768,
+    },
+    "google-ai-ultra/gemini-4-neon": {
+        "reserveTokens": 24576,
+        "keepRecentTokens": 32768,
+    },
+    "google-ai-ultra/gemini-4-carbon": {
+        "reserveTokens": 24576,
+        "keepRecentTokens": 32768,
+    },
+    "anthropic/claude-opus-5-6": {
+        "reserveTokens": 24576,
+        "keepRecentTokens": 32768,
+    },
+    "anthropic/claude-sonnet-5-6": {
+        "reserveTokens": 24576,
+        "keepRecentTokens": 32768,
+    },
+    "deepseek/deepseek-v4-pro": {
+        "reserveTokens": 24576,
+        "keepRecentTokens": 32768,
+    },
+}
+DEFAULT_ENABLED_MODELS: list[str] = [
+    "ai-hub/auto",
+    "google-ai-ultra/gemini-helium:xhigh",
+    "google-ai-ultra/gemini-4-neon:high",
+    "google-ai-ultra/gemini-3.5-flash-lite:low",
+    "deepseek/deepseek-v4-pro:high",
+    "deepseek/deepseek-flash:low",
+    "local-qwen4/qwen4-35b-a3b:medium",
+]
 DEFAULT_NOTICES: dict[str, bool] = {
     "cacheMisses": True,
     "compactionCosts": True,
@@ -73,6 +117,9 @@ def merge_settings(data: dict[str, Any], pack_source: str) -> dict[str, Any]:
     if "defaultTools" not in merged:
         merged["defaultTools"] = list(DEFAULT_TOOLS)
 
+    if "enabledModels" not in merged:
+        merged["enabledModels"] = list(DEFAULT_ENABLED_MODELS)
+
     merged.setdefault("cacheWarming", "idle")
     merged.setdefault("collapseChangelog", True)
 
@@ -84,6 +131,30 @@ def merge_settings(data: dict[str, Any], pack_source: str) -> dict[str, Any]:
     for model_key, level in DEFAULT_MODEL_THINKING_LEVELS.items():
         thinking_levels.setdefault(model_key, level)
     merged["modelThinkingLevels"] = thinking_levels
+
+    compaction = merged.get("compaction")
+    if not isinstance(compaction, dict):
+        compaction = {}
+    else:
+        compaction = dict(compaction)
+    raw_overrides = compaction.get("modelOverrides")
+    if not isinstance(raw_overrides, dict):
+        model_overrides: dict[str, Any] = {}
+    else:
+        model_overrides = {
+            key: (dict(val) if isinstance(val, dict) else val)
+            for key, val in raw_overrides.items()
+        }
+    for model_key, defaults in DEFAULT_COMPACTION_MODEL_OVERRIDES.items():
+        existing_override = model_overrides.get(model_key)
+        if not isinstance(existing_override, dict):
+            if model_key not in model_overrides:
+                model_overrides[model_key] = dict(defaults)
+        else:
+            for field, val in defaults.items():
+                existing_override.setdefault(field, val)
+    compaction["modelOverrides"] = model_overrides
+    merged["compaction"] = compaction
 
     notices = merged.get("notices")
     if not isinstance(notices, dict):

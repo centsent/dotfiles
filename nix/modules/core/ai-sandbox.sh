@@ -79,10 +79,31 @@ mkdir -p -m 0700 \
   "$SANDBOX_HOME/.claude" \
   "$SANDBOX_HOME/.gemini" \
   "$SANDBOX_HOME/.codex" \
+  "$SANDBOX_HOME/.pi/agent" \
+  "$SANDBOX_HOME/.pi/agent/sessions" \
   "$SANDBOX_HOME/.config" \
   "$SANDBOX_HOME/.cache"
 SANDBOX_HOME="$(resolve_path "$SANDBOX_HOME")"
 REAL_HOME="$(resolve_path "$HOME")"
+
+TARGET_CMD_BASE="$(basename -- "$1")"
+PI_AUTH_ENABLED=0
+case "${AI_SANDBOX_PI_AUTH:-}" in
+  1|true|TRUE|yes|YES|on|ON)
+    PI_AUTH_ENABLED=1
+    ;;
+  0|false|FALSE|no|NO|off|OFF)
+    PI_AUTH_ENABLED=0
+    ;;
+  "")
+    if [ "$TARGET_CMD_BASE" = "pi" ]; then
+      PI_AUTH_ENABLED=1
+    fi
+    ;;
+esac
+
+# Always clear any leftover auth.json mountpoint/symlink from prior runs in this sandbox home.
+rm -f "$SANDBOX_HOME/.pi/agent/auth.json"
 
 # Materialize credential-free Claude Code settings with CodeGraph MCP allow rules.
 jq -n '{
@@ -121,13 +142,22 @@ jq -n --arg model "$GEMINI_MODEL" '{
 }' > "$SANDBOX_HOME/.gemini/settings.json"
 chmod 600 "$SANDBOX_HOME/.gemini/settings.json"
 
-# Copy global non-secret instruction files into the writable sandbox directories.
-if [ -r "$HOME/.claude/CLAUDE.md" ]; then
-  cp "$HOME/.claude/CLAUDE.md" "$SANDBOX_HOME/.claude/CLAUDE.md"
-fi
-if [ -r "$HOME/.gemini/GEMINI.md" ]; then
-  cp "$HOME/.gemini/GEMINI.md" "$SANDBOX_HOME/.gemini/GEMINI.md"
-fi
+# Copy global non-secret instruction and configuration files into the writable sandbox directories.
+# Nix store sources are 0444 symlinks; remove any prior target and install at 0600 so repeat runs succeed.
+copy_writable_file() {
+  local src="$1"
+  local dst="$2"
+  if [ -r "$src" ]; then
+    rm -f "$dst"
+    install -m 600 "$src" "$dst"
+  fi
+}
+
+copy_writable_file "$HOME/.claude/CLAUDE.md" "$SANDBOX_HOME/.claude/CLAUDE.md"
+copy_writable_file "$HOME/.gemini/GEMINI.md" "$SANDBOX_HOME/.gemini/GEMINI.md"
+copy_writable_file "$HOME/.pi/agent/AGENTS.md" "$SANDBOX_HOME/.pi/agent/AGENTS.md"
+copy_writable_file "$HOME/.pi/agent/settings.json" "$SANDBOX_HOME/.pi/agent/settings.json"
+copy_writable_file "$HOME/.pi/agent/models-store.json" "$SANDBOX_HOME/.pi/agent/models-store.json"
 
 # Minimal git identity for local commits only (no credential helper, no SSH signing).
 GIT_USER_NAME="$(git config --global --get user.name 2>/dev/null || echo "AI Sandbox")"
@@ -152,6 +182,28 @@ if [ "$OS_NAME" = "Darwin" ]; then
   ESC_REPO="$(sb_escape "$MAIN_REPO")"
   ESC_WT="$(sb_escape "$WORKTREE_DIR")"
   ESC_SB_HOME="$(sb_escape "$SANDBOX_HOME")"
+  if [ -d "$REAL_HOME/.config/pi-hub-pack" ]; then
+    ln -sfn "$REAL_HOME/.config/pi-hub-pack" "$SANDBOX_HOME/.config/pi-hub-pack"
+  fi
+  if [ -d "$REAL_HOME/.pi/agent/skills" ]; then
+    ln -sfn "$REAL_HOME/.pi/agent/skills" "$SANDBOX_HOME/.pi/agent/skills"
+  fi
+  if [ -d "$REAL_HOME/.local/share/pi-node" ]; then
+    mkdir -p -m 0700 "$SANDBOX_HOME/.local/share"
+    ln -sfn "$REAL_HOME/.local/share/pi-node" "$SANDBOX_HOME/.local/share/pi-node"
+  fi
+
+  PI_DENY_READ_RULE=""
+  PI_ALLOW_LOCK_WRITE_RULE=""
+  if [ "$PI_AUTH_ENABLED" -eq 1 ]; then
+    if [ -r "$REAL_HOME/.pi/agent/auth.json" ]; then
+      ln -sfn "$REAL_HOME/.pi/agent/auth.json" "$SANDBOX_HOME/.pi/agent/auth.json"
+      PI_ALLOW_LOCK_WRITE_RULE="  (subpath \"${ESC_HOME}/.pi/agent/auth.json.lock\")"
+    fi
+  else
+    PI_DENY_READ_RULE="  (literal \"${ESC_HOME}/.pi/agent/auth.json\")"
+  fi
+
   cat > "$SB_PROFILE" <<EOF
 (version 1)
 (allow default)
@@ -161,6 +213,8 @@ if [ "$OS_NAME" = "Darwin" ]; then
   (subpath "${ESC_HOME}/.gnupg")
   (subpath "${ESC_HOME}/.config/sops")
   (subpath "${ESC_HOME}/.config/ai-assistant")
+  (literal "${ESC_HOME}/.pi/agent/mcp-auth.json")
+${PI_DENY_READ_RULE}
   (literal "${ESC_REPO}/.env")
   (literal "${ESC_REPO}/.env.local")
   (literal "${ESC_REPO}/.env.production"))
@@ -170,11 +224,12 @@ if [ "$OS_NAME" = "Darwin" ]; then
 (allow file-write*
   (subpath "${ESC_REPO}/.git")
   (subpath "${ESC_WT}")
-  (subpath "${ESC_SB_HOME}"))
+  (subpath "${ESC_SB_HOME}")
+${PI_ALLOW_LOCK_WRITE_RULE})
 EOF
   chmod 600 "$SB_PROFILE"
 
-  MAC_PATH="$REAL_HOME/.local/bin:$REAL_HOME/.bun/bin:$REAL_HOME/.nix-profile/bin:$REAL_HOME/.local/share/mise/shims:$REAL_HOME/.cargo/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  MAC_PATH="$REAL_HOME/.pi/agent/bin:$REAL_HOME/.local/bin:$REAL_HOME/.bun/bin:$REAL_HOME/.nix-profile/bin:$REAL_HOME/.local/share/mise/shims:$REAL_HOME/.cargo/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   env_args=(
     "HOME=$SANDBOX_HOME"
     "USER=${USER:-$(id -un)}"
@@ -184,11 +239,23 @@ EOF
     "PATH=$MAC_PATH"
     "GIT_TERMINAL_PROMPT=0"
   )
-  for safe_term_var in COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION HC_TERMINAL_ID; do
-    if [ -n "${!safe_term_var:-}" ]; then
-      env_args+=("${safe_term_var}=${!safe_term_var}")
+  for safe_var in \
+    COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION HC_TERMINAL_ID \
+    PI_PROGRAM_STATUS PI_OFFLINE PI_SKIP_VERSION_CHECK PI_DISABLE_RTK \
+    PI_HYPERLINKS PI_IMAGE_PROTOCOL PI_TRUE_COLOR PI_CLIPBOARD_OSC52 \
+    PI_CLEAR_ON_SHRINK PI_HARDWARE_CURSOR AI_HUB_PI_DISABLE_DYNAMIC_MCP; do
+    if [ -n "${!safe_var:-}" ]; then
+      env_args+=("${safe_var}=${!safe_var}")
     fi
   done
+  if [ "$PI_AUTH_ENABLED" -eq 1 ]; then
+    if [ -n "${PI_DANGEROUSLY_SKIP_PERMISSIONS:-}" ]; then
+      env_args+=("PI_DANGEROUSLY_SKIP_PERMISSIONS=${PI_DANGEROUSLY_SKIP_PERMISSIONS}")
+    fi
+    if [ -z "${PI_PROGRAM_STATUS:-}" ] && [ -n "${HC_TERMINAL_ID:-}" ]; then
+      env_args+=("PI_PROGRAM_STATUS=1")
+    fi
+  fi
   cd "$WORKTREE_DIR"
   exec /usr/bin/env -i "${env_args[@]}" "$SANDBOX_EXEC_BIN" -f "$SB_PROFILE" "$@"
 fi
@@ -248,7 +315,12 @@ for tool_dir in \
   "$HOME/.local/bin" \
   "$HOME/.local/share/claude" \
   "$HOME/.local/share/mise" \
+  "$HOME/.local/share/pi-node" \
   "$HOME/.config/mise" \
+  "$HOME/.config/pi-hub-pack" \
+  "$HOME/.pi/agent/bin" \
+  "$HOME/.pi/agent/install" \
+  "$HOME/.pi/agent/skills" \
   "$HOME/.bun" \
   "$HOME/.codex/packages" \
   "$HOME/.codegraph" \
@@ -257,6 +329,13 @@ for tool_dir in \
   bwrap_args+=(--ro-bind-try "$tool_dir" "$tool_dir")
 done
 
+# Expose Pi's auth.json read-only ONLY when Pi auth mode is explicitly enabled (or target is pi).
+# $SANDBOX_HOME/.pi/agent stays writable so proper-lockfile can create auth.json.lock for reads
+# while host ~/.pi/agent/auth.json remains immutable.
+if [ "$PI_AUTH_ENABLED" -eq 1 ]; then
+  bwrap_args+=(--ro-bind-try "$HOME/.pi/agent/auth.json" "$HOME/.pi/agent/auth.json")
+fi
+
 # Mount ONLY main repo .git metadata and the isolated worktree (never main repo working tree).
 bwrap_args+=(
   --bind "$MAIN_REPO/.git" "$MAIN_REPO/.git"
@@ -264,7 +343,7 @@ bwrap_args+=(
   --chdir "$WORKTREE_DIR"
 )
 
-SANDBOX_PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.nix-profile/bin:$HOME/.local/share/mise/shims:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
+SANDBOX_PATH="$HOME/.pi/agent/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.nix-profile/bin:$HOME/.local/share/mise/shims:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
 
 # Wipe all host environment variables (SSH_AUTH_SOCK, cloud keys, tokens) and set explicit safe ones.
 bwrap_args+=(
@@ -278,11 +357,23 @@ bwrap_args+=(
   --setenv GIT_TERMINAL_PROMPT "0"
 )
 
-# Preserve non-secret terminal/Herdr identity vars so interactive agents still report OSC 7501 status.
-for safe_term_var in COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION HC_TERMINAL_ID; do
-  if [ -n "${!safe_term_var:-}" ]; then
-    bwrap_args+=(--setenv "$safe_term_var" "${!safe_term_var}")
+# Preserve non-secret terminal/Herdr/Pi vars so interactive agents still report OSC 7501 status.
+for safe_var in \
+  COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION HC_TERMINAL_ID \
+  PI_PROGRAM_STATUS PI_OFFLINE PI_SKIP_VERSION_CHECK PI_DISABLE_RTK \
+  PI_HYPERLINKS PI_IMAGE_PROTOCOL PI_TRUE_COLOR PI_CLIPBOARD_OSC52 \
+  PI_CLEAR_ON_SHRINK PI_HARDWARE_CURSOR AI_HUB_PI_DISABLE_DYNAMIC_MCP; do
+  if [ -n "${!safe_var:-}" ]; then
+    bwrap_args+=(--setenv "$safe_var" "${!safe_var}")
   fi
 done
+if [ "$PI_AUTH_ENABLED" -eq 1 ]; then
+  if [ -n "${PI_DANGEROUSLY_SKIP_PERMISSIONS:-}" ]; then
+    bwrap_args+=(--setenv PI_DANGEROUSLY_SKIP_PERMISSIONS "${PI_DANGEROUSLY_SKIP_PERMISSIONS}")
+  fi
+  if [ -z "${PI_PROGRAM_STATUS:-}" ] && [ -n "${HC_TERMINAL_ID:-}" ]; then
+    bwrap_args+=(--setenv PI_PROGRAM_STATUS "1")
+  fi
+fi
 
 exec "$BWRAP_BIN" "${bwrap_args[@]}" -- "$@"

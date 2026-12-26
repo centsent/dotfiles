@@ -4,13 +4,30 @@
  * Read-only exploration mode toggled via `/plan`, `Ctrl+Alt+P`, or `--plan`.
  * Keeps `codegraph`, `codemode`, `tool_search`, and read-only tools active while
  * disabling `edit`/`write` and restricting `bash` to an allowlist of safe commands.
+ * Preserves active plan todos, execution progress, and repo invariants across
+ * context compaction via Pi 1.11's `session_before_compact` hook.
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Key } from "@earendil-works/pi-tui";
-import { allStepsComplete, extractTodoItems, isSafeCommand, markCompletedSteps, type TodoItem } from "./utils.ts";
+import type {
+	CompactionResult,
+	ExtensionAPI,
+	ExtensionContext,
+	SessionBeforeCompactEvent,
+	SessionBeforeCompactResult,
+} from "@earendil-works/pi-coding-agent";
+import {
+	allStepsComplete,
+	appendPlanStateToSummary,
+	buildPlanCompactionInstructions,
+	extractTodoItems,
+	formatPlanCompactionBlock,
+	isSafeCommand,
+	markCompletedSteps,
+	type PlanCompactionState,
+	type TodoItem,
+} from "./utils.ts";
 
 const PLAN_MODE_TOOLS = ["read", "bash", "grep", "find", "ls"];
 const NORMAL_MODE_TOOLS = ["read", "bash", "edit", "write"];
@@ -38,6 +55,27 @@ function getTextContent(message: AssistantMessage): string {
 		.join("\n");
 }
 
+function serializeMessagesFallback(messages: AgentMessage[]): string {
+	const lines: string[] = [];
+	for (const msg of messages) {
+		const role = msg.role ?? "unknown";
+		const content = (msg as { content?: unknown }).content;
+		let text = "";
+		if (typeof content === "string") {
+			text = content;
+		} else if (Array.isArray(content)) {
+			text = content
+				.filter((b): b is { type: "text"; text: string } => b && typeof b === "object" && b.type === "text" && typeof b.text === "string")
+				.map((b) => b.text)
+				.join("\n");
+		}
+		if (text.trim()) {
+			lines.push(`[${role}]: ${text.trim().slice(0, 1500)}`);
+		}
+	}
+	return lines.join("\n\n");
+}
+
 export default function planModeExtension(pi: ExtensionAPI): void {
 	let planModeEnabled = false;
 	let executionMode = false;
@@ -51,6 +89,7 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 	});
 
 	function updateStatus(ctx: ExtensionContext): void {
+		if (!ctx.ui) return;
 		if (executionMode && todoItems.length > 0) {
 			const completed = todoItems.filter((t) => t.completed).length;
 			ctx.ui.setStatus("plan-mode", ctx.ui.theme.fg("accent", `plan ${completed}/${todoItems.length}`));
@@ -113,6 +152,14 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 		});
 	}
 
+	function getCurrentPlanCompactionState(): PlanCompactionState {
+		return {
+			planModeEnabled,
+			executionMode,
+			todoItems: todoItems.map((t) => ({ ...t })),
+		};
+	}
+
 	function togglePlanMode(ctx: ExtensionContext): void {
 		planModeEnabled = !planModeEnabled;
 		executionMode = false;
@@ -146,7 +193,7 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerShortcut(Key.ctrlAlt("p"), {
+	pi.registerShortcut("ctrl+alt+p", {
 		description: "Toggle plan mode",
 		handler: async (ctx) => togglePlanMode(ctx),
 	});
@@ -230,6 +277,149 @@ After completing a step, include a [DONE:n] tag in your response.`,
 					display: false,
 				},
 			};
+		}
+	});
+
+	pi.on(
+		"session_before_compact",
+		async (event: SessionBeforeCompactEvent, ctx: ExtensionContext): Promise<SessionBeforeCompactResult | undefined> => {
+			if (!planModeEnabled && !executionMode && todoItems.length === 0) {
+				return undefined;
+			}
+			if (event.signal?.aborted) {
+				return undefined;
+			}
+
+			const planState = getCurrentPlanCompactionState();
+			const planBlock = formatPlanCompactionBlock(planState);
+			const mergedInstructions = buildPlanCompactionInstructions(event.customInstructions, planState);
+			const planDetails = {
+				enabled: planState.planModeEnabled,
+				executing: planState.executionMode,
+				todos: planState.todoItems,
+			};
+
+			const model = ctx.model;
+			const registry = ctx.modelRegistry;
+
+			// Preferred path inside Pi 1.11: invoke Pi's built-in `compact()` with
+			// our merged plan-preservation instructions and `modelRegistry.streamSimple`
+			// (which automatically handles request auth and virtual models like `ai-hub/auto`).
+			if (model && typeof registry?.streamSimple === "function") {
+				try {
+					const codingAgent = await import("@earendil-works/pi-coding-agent");
+					if (typeof codingAgent.compact === "function") {
+						const streamFn: Parameters<typeof codingAgent.compact>[7] = (m, context, options) =>
+							registry.streamSimple(m, context, options);
+						const result = await codingAgent.compact(
+							event.preparation,
+							model,
+							undefined,
+							undefined,
+							mergedInstructions,
+							event.signal,
+							ctx.thinkingLevel,
+							streamFn,
+						);
+						const baseDetails =
+							result.details && typeof result.details === "object"
+								? (result.details as Record<string, unknown>)
+								: {};
+						const compaction: CompactionResult = {
+							...result,
+							summary: appendPlanStateToSummary(result.summary, planBlock),
+							details: { ...baseDetails, planMode: planDetails },
+						};
+						return { compaction };
+					}
+				} catch (error) {
+					if (event.signal?.aborted) return undefined;
+					// Fall through to `complete()` fallback if `@earendil-works/pi-coding-agent`
+					// was not resolvable; otherwise fall back to Pi's default compaction.
+					const code = (error as { code?: string } | null)?.code;
+					if (code !== "ERR_MODULE_NOT_FOUND" && code !== "MODULE_NOT_FOUND") {
+						ctx.ui?.notify?.(
+							`Plan compaction fell back to default: ${error instanceof Error ? error.message : String(error)}`,
+							"warning",
+						);
+						return undefined;
+					}
+				}
+			}
+
+			// Fallback path when `modelRegistry.complete()` is available (e.g. mocked test harness).
+			if (model && typeof registry?.complete === "function") {
+				try {
+					const allMessages = [
+						...(event.preparation.messagesToSummarize ?? []),
+						...(event.preparation.turnPrefixMessages ?? []),
+					];
+					const conversationText = serializeMessagesFallback(allMessages);
+					const prevBlock = event.preparation.previousSummary
+						? `\n\n<previous-summary>\n${event.preparation.previousSummary}\n</previous-summary>`
+						: "";
+					const response = await registry.complete(
+						model,
+						{
+							messages: [
+								{
+									role: "user",
+									content: [
+										{
+											type: "text",
+											text: `<conversation>\n${conversationText}\n</conversation>${prevBlock}\n\nSummarize this session concisely for continuation.\n\n${mergedInstructions}`,
+										},
+									],
+									timestamp: Date.now(),
+								},
+							],
+						},
+						{
+							signal: event.signal,
+							cacheRetention: "none",
+						},
+					);
+					const summaryText = response.content
+						.filter((c): c is TextContent => c.type === "text")
+						.map((c) => c.text)
+						.join("\n")
+						.trim();
+					if (!summaryText) return undefined;
+					return {
+						compaction: {
+							summary: appendPlanStateToSummary(summaryText, planBlock),
+							firstKeptEntryId: event.preparation.firstKeptEntryId,
+							tokensBefore: event.preparation.tokensBefore,
+							usage: response.usage,
+							details: { planMode: planDetails },
+						},
+					};
+				} catch {
+					return undefined;
+				}
+			}
+
+			// Deterministic fallback when no model/registry is attached (unit tests / offline).
+			const prior = event.preparation.previousSummary?.trim() ?? "";
+			const note = event.customInstructions?.trim()
+				? `## Compaction Focus\n${event.customInstructions.trim()}`
+				: "";
+			const baseSummary = [prior, note].filter(Boolean).join("\n\n");
+			return {
+				compaction: {
+					summary: appendPlanStateToSummary(baseSummary, planBlock),
+					firstKeptEntryId: event.preparation.firstKeptEntryId,
+					tokensBefore: event.preparation.tokensBefore,
+					details: { planMode: planDetails },
+				},
+			};
+		},
+	);
+
+	pi.on("session_compact", async (_event, ctx) => {
+		if (planModeEnabled || executionMode || todoItems.length > 0) {
+			persistState();
+			updateStatus(ctx);
 		}
 	});
 
